@@ -1,0 +1,18 @@
+bin/
+obj/
+.vs/
+*.user
+__pycache__/
+# local copies of CodeWalker's libraries (see README, "Building")
+lib/
+# extracted game files: never commit these
+research/data/
+research/MenyooSP/
+cache/
+dev-cache/
+*.ytd
+*.ydd
+*.ydr
+*.dds
+*.rpf
+publish/
