@@ -51,6 +51,7 @@ public sealed class Backend
             var path = Uri.UnescapeDataString(uri.AbsolutePath);
             if (path.StartsWith("/hair/") && method == "GET") return await Task.Run(() => HairFile(path, uri.Query));
             if (path.StartsWith("/makeup/") && method == "GET") return await Task.Run(() => MakeupFile(path));
+            if (path.StartsWith("/tattoo/") && method == "GET") return await Task.Run(() => TattooFile(path));
             if (!path.StartsWith("/api/"))
                 return method != "GET" ? Error(405, "Not allowed.")
                     : path.StartsWith("/cache/") ? ServeFile(CacheDir, path[7..]) : path.StartsWith("/heads/") ? ServeFile(heads.CacheDir, path[7..]) : ServeFile(webDir, path == "/" ? "index.html" : path[1..]);
@@ -212,6 +213,13 @@ public sealed class Backend
     {
         var m = Regex.Match(path, @"^/makeup/[0-9a-f]{8}/([^/\\]+)\.dds$");
         return m.Success && packs.ReadOverlay(m.Groups[1].Value) is { } data ? new Reply(200, "application/octet-stream", data) : Error(404, "Not found.");
+    }
+
+    /// <summary>/tattoo/1a2b3c4d/0123456789abcdef.dds is a head tattoo's texture. The first part changes with the packs, the second is its ID.</summary>
+    Reply TattooFile(string path)
+    {
+        var m = Regex.Match(path, @"^/tattoo/[0-9a-f]{8}/([0-9a-f]{16})\.dds$");
+        return m.Success && packs.ReadTattoo(m.Groups[1].Value) is { } data ? new Reply(200, "application/octet-stream", data) : Error(404, "Not found.");
     }
 
     static Reply ServeFile(string root, string relative)

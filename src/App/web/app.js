@@ -1,6 +1,7 @@
 import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
 import { Hair } from './hair.js';
 import { release, Renderer } from './renderer.js';
+import { Tattoos } from './tattoos.js';
 
 const $ = id => document.getElementById(id);
 const copy = v => JSON.parse(JSON.stringify(v));
@@ -232,6 +233,17 @@ function hairPicker() {
     view.unreadable.length > 0 && h('p', { class: 'note warn' }, `Couldn’t open ${listed(view.unreadable)}, so hair numbers after ${view.unreadable.length > 1 ? 'those packs' : 'that pack'} may be off.`));
 }
 
+/** The outfit's tattoos that are on the head, and a word about the ones the preview leaves out. Nothing when it has none. */
+function tattooList() {
+  if (!mesh.hair.view.ready || !state.face.tattoos?.length) return null;
+  const { head, body, missing } = mesh.tattoos.sort(state.face), count = n => `${n} ${n === 1 ? 'tattoo' : 'tattoos'}`;
+  return h('section', { class: 'group' }, h('h3', {}, 'Tattoos and hair fades'),
+    head.length > 0 && h('ul', { class: 'plain-list' }, head.map(t => h('li', {}, t.title, h('small', {}, `from ${t.pack}`)))),
+    body.length > 0 && h('p', { class: 'note' }, `This outfit ${head.length ? 'also ' : ''}has ${count(body.length)} on the body, which the preview doesn’t show.`),
+    missing.length > 0 && h('p', { class: 'note warn' }, `No pack your game loads has ${listed(missing.map(t => t.name || `tattoo ${t.id}`))}, so ${missing.length > 1 ? 'they show' : 'it shows'} nothing.`),
+    h('p', { class: 'note' }, 'They come from the outfit, and saving keeps them.'));
+}
+
 function hairPanel() {
   const { face } = state, full = state.mode === 'full', allowed = full ? null : manifest.gtaOnline.hair;
   const eyes = h('div', { class: 'eyes', role: 'group', 'aria-label': 'Eye colour' }, manifest.eyes.map((name, i) => {
@@ -241,7 +253,7 @@ function hairPanel() {
   return [hairPicker(),
     h('section', { class: 'group' }, h('h3', {}, 'Hair colour'), chips('Main colour', 'hair', face.hair, (f, v) => { f.hair = v; }, allowed), chips('Highlights', 'hair', face.hairStreaks, (f, v) => { f.hairStreaks = v; }, allowed),
       full && h('p', { class: 'note' }, 'Some add-on styles are painted in their own colours, so these don’t change them.')),
-    overlay(2), overlay(1),
+    tattooList(), overlay(2), overlay(1),
     h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Eye colour'), h('span', { class: 'note' }, manifest.eyes[face.eye] ?? `ID ${face.eye}`)), eyes),
   ];
 }
@@ -430,9 +442,9 @@ async function drawHairs() {
   } finally { hairDrawing = false; }
 }
 
-/** Uses the hair and makeup lists from last time at once, and checks in the background whether the packs changed. */
+/** Uses the hair, makeup and tattoo lists from last time at once, and checks in the background whether the packs changed. */
 async function startPacks() {
-  const use = view => { mesh.hair = new Hair(view); useMakeup(view.makeup); refreshBar(); drawPanel(); };
+  const use = view => { mesh.hair = new Hair(view); mesh.tattoos = new Tattoos(view.tattoos); useMakeup(view.makeup); refreshBar(); drawPanel(); };
   use(await api('packs'));
   let view = await api('packs/refresh', {});
   while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('packs'); }
@@ -548,7 +560,7 @@ async function start() {
   $('setup').hidden = true; $('app').hidden = false;
   const read = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not read ${url}.`); return r; };
   const [m, buffer] = await Promise.all([read('/cache/manifest.json').then(r => r.json()), read('/cache/mesh.bin').then(r => r.arrayBuffer())]);
-  manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Hair(NO_HAIR);
+  manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Hair(NO_HAIR); mesh.tattoos = new Tattoos();
   renderer = new Renderer($('view'), manifest, mesh); renderer.onHair = text => { if (text) toast(text, true); };
   palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
   setupStage(); setupSettings();

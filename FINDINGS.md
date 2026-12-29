@@ -107,7 +107,7 @@ One saved female face, front view, 1080 x 1920: an add-on head mixed with two of
 - **Pores:** the shine map has a dark dot for each pore. Drawn sharply they look like freckles, which the game doesn't show, so the app softens that map.
 - **Skin colours** in matching spots differ by about 10 of 255, with the light set by eye.
 - **Not settled:** whether the makeup's saved colour tints it. Tinting fits the eyelids and hides a mole in the texture that the game doesn't show either; no tint fits the nose and cheeks better. Two faint marks on the forehead and cheek are not in any texture checked.
-- **Not makeup:** the baby hairs are a head tattoo with `usesTintColor`, and the lashes a clothing item (component 10).
+- **Not makeup:** the baby hairs are a head tattoo (see Tattoos), and the lashes a clothing item (component 10).
 
 ## 5. Saved Menyoo faces
 All 544 outfit files with face data parse. 39 use head IDs above 45 (up to 81), which come from add-on head packs in `mods`. The app shows them when a pack that has them is switched on.
@@ -137,6 +137,17 @@ Checked on every slot of the test game: 756 male and 640 female numbers.
 - **Past the end:** saved faces also hold numbers no list has, such as makeup 216. They come from other PCs or older lists. The app shows nothing for them; the game has not been checked.
 - **Which texture is used:** for a name in several packs, the app takes the pack with the highest order in `setup2.xml`, then the later one in `dlclist.xml`, as for heads and hair. `strm_` archives hold small copies of the same names and are skipped.
 - **Colour:** the kind goes by category, as in section 3. Menyoo tints makeup from the hair palette (type 1). One mod makeup in the test game is a pure green mask and is drawn with that tint. Makeup painted green, such as camouflage, is not a mask: only a texture that is more than 90% mask colours counts.
+
+## Tattoos
+Hair fades and baby hairs are tattoos too. Lists are the `*_overlays.xml` files in `common\data\effects\peds`, one for each pack: 477 tattoos on the head and 3,230 on the body in the test game.
+- **Where they are saved:** `<TattooLogoDecals>` has a `<Decal>` for each, with the hash of the list's `nameHash` as `collection` and the hash of the tattoo's `nameHash` as `value`. Menyoo passes both to `ADD_PED_DECORATION_FROM_HASHES`.
+- **Place:** `ped.fxc` reads the tattoos through the head's second texture layout, which is the first one moved by whole numbers and flipped, so `uvPos` is a point on the head's texture with Y counted from the bottom.
+- **Size:** `scale` 0.6 x 0.5 covers the whole texture. Fitted to the baby hairs in the second picture with the middle fixed: 1.007 x 0.991 of the texture. All 200 head tattoos with that scale sit exactly in the middle, unturned. Other sizes are taken as proportional.
+- **Edges:** tattoos wrap around the back of the head. Rockstar's own ones there have their middle at 0, on the seam, and are cut in half otherwise.
+- **Turn:** `rotation` is in degrees, anticlockwise. Chosen by looking: lettering above the ear follows the ear this way and runs through it the other way.
+- **Colour** (`PS_DecorationBlit` in `damage_blits.fxc`): with `usesTintColor` the texture is a mask like hair, `lerp(palette[G, hair colour], palette[G, highlights], R)`. Without it, the texture's own colours are used.
+- **On the skin:** the game multiplies the skin by the tattoo, `skin * (tattoo * a + 1 - a)`. Tattoos cover each other first, like paint. In the second picture the red under the baby hairs is 136, 108 and 74 at 30, 50 and 70 % cover, and 137, 110 and 78 in the app. The darkest parts come out greyer in the app (55, 44, 41 against 40, 26, 20), because the hair casts no shadow there.
+- **First picture:** that face has no hair mesh, so its whole haircut is tattoos. The hairline, its corners and the fade at the temples look the same.
 
 ## 6. Proposed app
 - **Windows desktop app**, C#/.NET, with a WebView2 window and a WebGL viewport.

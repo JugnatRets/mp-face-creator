@@ -88,17 +88,15 @@ public sealed partial class PackLibrary
         catch (XmlException) { return null; }
     }
 
-    static void TakeOverlay(Pack pack, RpfFileEntry entry, HashSet<string> wanted)
+    static void TakeOverlay(Pack pack, RpfFileEntry entry)
     {
         var name = entry.NameLower ?? entry.Name.ToLowerInvariant();
         // The strm_ archive holds small copies of the same names for other uses.
-        if (name.EndsWith(".ytd") && wanted.Contains(name[..^4]) && !entry.Path.Contains(@"\strm_", StringComparison.OrdinalIgnoreCase) && Locate(entry) is { } f) pack.Faces[name[..^4]] = f;
+        if (name.EndsWith(".ytd") && !name.Contains("_diff_") && !entry.Path.Contains(@"\strm_", StringComparison.OrdinalIgnoreCase) && Locate(entry) is { } f) pack.Faces[name[..^4]] = f;
     }
 
-    MakeupItem[][] BuildMakeup(string[][] lists, List<Pack> packs, string mods)
+    MakeupItem[][] BuildMakeup(string[][] lists, Dictionary<string, (PackFile File, string Pack)> textures, string mods)
     {
-        var last = new Dictionary<string, (PackFile File, string Pack)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in packs) foreach (var (name, f) in p.Faces) last[name] = (f, p.Name);
         var known = new Dictionary<string, MakeupItem>();
         using (var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(gameCache, "manifest.json"))))
             foreach (var o in manifest.RootElement.GetProperty("overlays").EnumerateArray()) foreach (var i in o.GetProperty("items").EnumerateArray())
@@ -107,7 +105,7 @@ public sealed partial class PackLibrary
         MakeupItem Make(string name)
         {
             var own = known.GetValueOrDefault(name); var item = new MakeupItem { Name = name, Title = own?.Title ?? TitleOf(name) };
-            if (!last.TryGetValue(name, out var from)) return item;
+            if (!textures.TryGetValue(name, out var from)) return item;
             bool mod = from.File.Archive.StartsWith(mods + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
             if (!mod && own is { Found: true }) { (item.Found, item.Normal, item.Spec) = (true, own.Normal, own.Spec); return item; }
             try

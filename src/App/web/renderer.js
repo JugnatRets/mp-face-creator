@@ -19,6 +19,15 @@ const PASSES = {
   grey: pass(`void main(){ vec4 t = texture(b,uv); vec3 s = texture(a,uv).rgb;
     vec3 k = mix(1.-2.*(1.-s)*(1.-t.rgb), 2.*s*t.rgb, vec3(lessThan(s, vec3(.5)))); o = vec4(mix(s, k, t.a*p.x), 1.); }`),
   colour: pass(`void main(){ vec4 t = texture(b,uv); o = vec4(mix(texture(a,uv).rgb, t.rgb, t.a*p.x), 1.); }`),
+  // DecorationBlit. The head's texture is 0.6 wide and 0.5 tall in tattoo units. Colours go onto white first, because the game multiplies the skin by them.
+  white: pass(`void main(){ o = vec4(1.); }`),
+  tattoo: pass(`uniform vec3 tint; void main(){ vec3 s = texture(a,uv).rgb; vec2 d = uv-p.xy; d.x -= round(d.x);   // the left and right edges meet at the back of the head
+    d *= vec2(.6,.5);
+    vec2 e = vec2(d.x*q.x-d.y*q.y, d.x*q.y+d.y*q.x)/p.zw+.5; vec4 t = texture(b,e);
+    if (any(lessThan(e, vec2(0.))) || any(greaterThan(e, vec2(1.)))) t.a = 0.;
+    vec3 k = tint.z > 0. ? mix(texture(c, vec2(t.g, (tint.x+.5)/64.)).rgb, texture(c, vec2(t.g, (tint.y+.5)/64.)).rgb, t.r) : t.rgb;
+    o = vec4(mix(s, k, t.a), 1.); }`),
+  multiply: pass(`void main(){ o = vec4(texture(a,uv).rgb*texture(b,uv).rgb, 1.); }`),
   eye: pass(`void main(){ vec3 s = texture(a,uv).rgb; vec2 e = (uv-p.xy)/p.zw;
     if (all(greaterThan(e, vec2(0.))) && all(lessThan(e, vec2(1.)))) { vec4 t = textureLod(b, (q.xy + clamp(e, .008, .992))/vec2(8.,4.), 0.); s = mix(s, t.rgb, t.a); }
     o = vec4(s, 1.); }`),
@@ -149,7 +158,7 @@ export class Renderer {
   }
 
   async load(name) {
-    const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : name.startsWith('makeup/') ? `/${name}.dds` : `/cache/tex/${name}.dds`);
+    const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : /^(makeup|tattoo)\//.test(name) ? `/${name}.dds` : `/cache/tex/${name}.dds`);
     if (!reply.ok && pack && name.includes('_normal.dds')) return this.texture('normal_00');   // some add-on heads have no surface detail of their own
     if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.error ?? `Missing texture ${name}`);
     return this.upload(await reply.arrayBuffer(), name.endsWith('_tint'));
@@ -210,12 +219,12 @@ export class Renderer {
     return out;
   }
 
-  run(target, name, inputs, p = [0, 0, 0, 0], q = [0, 0, 0, 0]) {
+  run(target, name, inputs, p = [0, 0, 0, 0], q = [0, 0, 0, 0], tint) {
     const gl = this.gl, { id, at } = this.programs[name];
     gl.useProgram(id); gl.bindFramebuffer(gl.FRAMEBUFFER, target.back.fbo); gl.viewport(0, 0, this.size, this.size);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     inputs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); const u = at['abc'[i]]; if (u) gl.uniform1i(u, i); });
-    if (at.p) gl.uniform4fv(at.p, p); if (at.q) gl.uniform4fv(at.q, q);
+    if (at.p) gl.uniform4fv(at.p, p); if (at.q) gl.uniform4fv(at.q, q); if (at.tint && tint) gl.uniform3fv(at.tint, tint);
     gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     [target.front, target.back] = [target.back, target.front];
   }
@@ -225,7 +234,8 @@ export class Renderer {
     this.setShape(face);
     const hair = this.mesh.hair.url(face.style ?? 0, face.styleTexture ?? 0, face.male);
     this.tint = [face.hair, face.hairStreaks]; this.wantHair(hair, face.male);
-    const turn = ++this.turn, { skins, bumps } = this.sources(face), skinKey = JSON.stringify([skins, bumps, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays]);
+    const turn = ++this.turn, { skins, bumps } = this.sources(face), tattoos = this.mesh.tattoos.sort(face).head;
+    const skinKey = JSON.stringify([skins, bumps, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays, tattoos.map(t => t.file), tattoos.some(t => t.tint) && this.tint]);
     if (skinKey !== this.skinKey) {
       const textures = await this.gather(face);
       if (turn !== this.turn) return;
@@ -250,9 +260,9 @@ export class Renderer {
     [shape.positions, shape.normals].forEach((data, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); });
   }
 
-  /** Call after the overlay lists changed: the same number may now be another texture. */
+  /** Call after the packs' lists changed: the same number may now be another texture. */
   relist() {
-    for (const [name, texture] of this.textures) if (name.startsWith('makeup/')) { this.textures.delete(name); texture.then(t => this.gl.deleteTexture(t.texture), () => {}); }
+    for (const [name, texture] of this.textures) if (/^(makeup|tattoo)\//.test(name)) { this.textures.delete(name); texture.then(t => this.gl.deleteTexture(t.texture), () => {}); }
     this.skinKey = null;
   }
 
@@ -268,6 +278,7 @@ export class Renderer {
   async gather(face) {
     const { skins, bumps } = this.sources(face), names = new Set(['eyes', 'spec', 'hair_tint', 'makeup_tint', ...skins, ...bumps]);
     for (const { item } of this.layers(face)) { names.add(item.name); if (item.normal) names.add(item.name + '_n'); if (item.spec) names.add(item.name + '_s'); }
+    for (const t of this.mesh.tattoos.sort(face).head) names.add(t.file);
     const list = [...names];
     return Object.fromEntries((await Promise.all(list.map(n => this.texture(n)))).map((t, i) => [list[i], t.texture]));
   }
@@ -283,12 +294,25 @@ export class Renderer {
       if (item.normal) this.run(this.bump, 'normal', [this.bump.front.texture, t[item.name + '_n']], [value.opacity, 0, 0, 0]);
       if (item.spec) this.run(this.spec, 'spec', [this.spec.front.texture, t[item.name + '_s'], t[item.name]], [value.opacity, 0, 0, 0]);
     }
+    this.tattoo(face, t);
     if (face.eye >= 0 && face.eye < 32) this.run(this.skin, 'eye', [this.skin.front.texture, t.eyes], EYE_RECT, [face.eye % 8, face.eye >> 3, 0, 0]);
     for (const target of [this.skin, this.bump, this.spec]) {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.front.texture); gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.bindTexture(gl.TEXTURE_2D, target.back.texture); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     }
+  }
+
+  /** Tattoos cover each other like paint, and what is left darkens the skin like ink. */
+  tattoo(face, t) {
+    const { head } = this.mesh.tattoos.sort(face), colour = v => Math.min(63, Math.max(0, v ?? 0));
+    if (!head.length) return;
+    this.ink ??= this.target(); this.run(this.ink, 'white', []);
+    for (const { file, x, y, width, height, degrees, tint } of head) {
+      const turn = degrees * Math.PI / 180;
+      this.run(this.ink, 'tattoo', [this.ink.front.texture, t[file], t.hair_tint], [x, 1 - y, width, height], [Math.cos(turn), Math.sin(turn), 0, 0], [colour(face.hair), colour(face.hairStreaks), tint ? 1 : 0]);
+    }
+    this.run(this.skin, 'multiply', [this.skin.front.texture, this.ink.front.texture]);
   }
 
   draw() {

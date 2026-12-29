@@ -52,6 +52,7 @@ export function newFace(male = false) {
     male, shape: [0, 21, 0], skin: [0, 21, 0], shapeMix: male ? 0.2 : 0.8, skinMix: 0.5, thirdMix: 0, isParent: 0,
     hair: 3, hairStreaks: 4, style: null, styleTexture: 0, eye: 4, features: Array(20).fill(0),
     overlays: OVERLAYS.map((_, i) => i === 2 ? { index: male ? 17 : 0, colour: 3, colour2: 3, opacity: 1 } : { index: NONE, colour: 0, colour2: 0, opacity: 1 }),
+    tattoos: [],
   };
 }
 

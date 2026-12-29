@@ -69,6 +69,7 @@ try
     Check("head packs can't be read before the game files", await Status("POST", "/api/heads/detect", "{}") is >= 400 and < 500 && await Status("POST", "/api/heads/set", "{\"enabled\":true}") is >= 400 and < 500);
     Check("the hair and makeup lists open before anything is read", await Status("GET", "/api/packs") == 200 && await Status("POST", "/api/packs/refresh", "{}") is >= 400 and < 500 && await Status("POST", "/api/packs/makeup", "{\"on\":false}") is >= 400 and < 500);
     Check("makeup that isn't there is 404", await Status("GET", "/makeup/00000000/nothing.dds") == 404 && await Status("GET", "/makeup/00000000/..%2f..%2fsettings.json") == 404 && await Status("GET", "/makeup/nothing.dds") == 404);
+    Check("a tattoo that isn't there is 404", await Status("GET", "/tattoo/00000000/0123456789abcdef.dds") == 404 && await Status("GET", "/tattoo/00000000/..%2f..%2fsettings.json") == 404);
     Check("hair that isn't there is 404", await Status("GET", "/hair/m/3/0") == 404 && await Status("GET", "/hair/m/..%2f..%2fsettings.json") == 404 && await Status("GET", "/hair/x/1/0") == 404 && await Status("GET", "/hair/f/99999/999?max=99999") == 404);
     Check("files outside the head cache are not served", await Status("GET", "/heads/..%2fsettings.json") == 404 && await Status("GET", "/heads/..%5c..%5ca.xml") == 404);
 }
@@ -133,6 +134,16 @@ if (args.Length > 2)
     finally { Directory.Delete(temp, true); }
 }
 
+// Tattoos: the outfit names a list and a tattoo by hash, and the lists say where on the head it goes.
+var inked = "<OutfitPedData><ModelHash>0x9c9effd8</ModelHash><PedProperties><HeadFeatures WasInArray=\"true\"></HeadFeatures><TattooLogoDecals><Decal collection=\"0x0000000a\" value=\"-1\" name=\"Tom &amp; Jerry\" /><Decal collection=\"12\" value=\"0xBC614E\" /><Decal collection=\"?\" value=\"1\" /></TattooLogoDecals></PedProperties><SpoonerAttachments><TattooLogoDecals><Decal collection=\"1\" value=\"1\" /></TattooLogoDecals></SpoonerAttachments></OutfitPedData>";
+Check("an outfit's tattoos are read, without those of attached peds", MenyooOutfit.Parse(inked)!.Tattoos.SequenceEqual([new("0000000affffffff", "Tom & Jerry"), new("0000000c00bc614e", "")]));
+var bare = MenyooOutfit.Parse(inked)!; bare.Tattoos = []; Check("saving leaves the outfit's tattoo list alone", MenyooOutfit.Parse(MenyooOutfit.Replace(inked, bare))!.Tattoos.Length == 2 && MenyooOutfit.Parse(created)!.Tattoos.Length == 0);
+string Item(string name, string zone, string more = "") => $"<Item><uvPos x=\"0.250000\" y=\"0.7\" /><scale x=\"-0.1\" y=\"0.2\" /><rotation value=\"-12.5\" /><nameHash>{name}</nameHash><txdHash>File_1</txdHash><txtHash>Picture_1</txtHash><zone>{zone}</zone>{more}</Item>";
+var inks = PackLibrary.ParseTattoos("\uFEFF<?xml version=\"1.0\"?>\n<PedDecorationCollection><presets>" + Item("MP_Ab_Hair_001_M", "ZONE_HEAD", "<usesTintColor value=\"true\" />") + Item("arm", "ZONE_LEFT_ARM") + Item("0x0000002A", "ZONE_HEAD") + Item("ARM", "ZONE_HEAD") + "</presets><nameHash>some_overlays</nameHash></PedDecorationCollection>");
+Check("a tattoo list is read, first of a name only", inks.Count == 3 && inks[1].Tattoo == null && inks[2].Id.EndsWith("0000002a") && inks.All(t => t.Id[..8] == inks[0].Id[..8]) && inks[0].File == "file_1");
+Check("a tattoo's place, size and colour are read", inks[0].Tattoo is { X: 0.25f, Y: 0.7f, Width: -0.1f, Height: 0.2f, Degrees: -12.5f, Tint: true, Texture: "picture_1", Title: "Ab hair 1" } && inks[2].Tattoo is { Tint: false });
+Check("a broken tattoo list is skipped", PackLibrary.ParseTattoos("<PedDecorationCollection><presets>").Count == 0 && PackLibrary.ParseTattoos("<Other />").Count == 0);
+
 // Makeup lists: the position counts, whatever the entry's tag is called and whichever categories are missing.
 var overlayList = PackLibrary.ParseOverlayList("<?xml version=\"1.0\"?>\n<X><eyebrow><Item> MP_Brow_0 </Item><item>brow_1</item><Item>brow_2</Item></eyebrow><blemishes><Item>spots</Item></blemishes></X>");
 Check("a makeup list keeps its order", overlayList is { Length: 13 } && overlayList[2].SequenceEqual(["mp_brow_0", "brow_1", "brow_2"]) && overlayList[0].SequenceEqual(["spots"]) && overlayList[4].Length == 0);
@@ -168,6 +179,11 @@ if (args.Length > 2)
                 if (!Name(i).StartsWith("makeup/")) { if (File.Exists(Path.Combine(args[2], "tex", Name(i) + map + ".dds"))) cached++; else { broken++; Console.WriteLine("  not in the cache: " + Name(i) + map); } }
                 else if (library.ReadOverlay(Name(i).Split('/')[^1] + map) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { broken++; Console.WriteLine("  unreadable: " + Name(i) + map); }
         Check("every texture in the makeup lists can be read", broken == 0 && cached > 0);
+        var tattoos = view.GetProperty("tattoos"); var onHead = tattoos.GetProperty("head").EnumerateArray().ToList(); var known = onHead.Select(t => t.GetProperty("id").GetString()!).Concat(tattoos.GetProperty("body").EnumerateArray().Select(t => t.GetString()!)).ToHashSet(); int unread = 0;
+        Parallel.ForEach(onHead.Where(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String), new ParallelOptions { MaxDegreeOfParallelism = 2 }, t => { if (library.ReadTattoo(t.GetProperty("id").GetString()!) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { Interlocked.Increment(ref unread); Console.WriteLine("  unreadable tattoo: " + t); } });
+        var saved = Directory.EnumerateFiles(args[0], "*.xml", SearchOption.AllDirectories).Select(MenyooOutfit.Read).SelectMany(f => f?.Tattoos ?? []).ToList();
+        Console.WriteLine($"tattoos: {onHead.Count} on the head, {known.Count - onHead.Count} on the body; outfits wear {saved.Count}, {saved.Count(t => !known.Contains(t.Id))} of them not in any pack");
+        Check("every head tattoo's texture can be read", onHead.Count > 100 && unread == 0 && onHead.All(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String)); Check("the tattoos in real outfits are found", saved.All(t => known.Contains(t.Id)));
         library.SetMakeup(false); Check("the makeup switch is remembered", !View(new PackLibrary(temp, args[2])).GetProperty("makeup").GetProperty("on").GetBoolean());
         var again = new PackLibrary(temp, args[2]); Check("the hair list is there at once next time", System.Text.Json.JsonSerializer.SerializeToElement(again.View(), options) is var v2 && v2.GetProperty("ready").GetBoolean() && v2.GetProperty("stamp").GetString() == view.GetProperty("stamp").GetString());
     }

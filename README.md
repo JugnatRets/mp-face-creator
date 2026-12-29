@@ -8,6 +8,7 @@ A Windows app for making GTA V multiplayer faces outside the game, with a live 3
 - All 20 face sliders and all 13 overlays, with colours and opacity
 - Hairstyles with colour and highlights: the game's own and those from your hair packs
 - Makeup, lipstick, blush, eyebrows and beards from your mods, under the numbers your game gives them
+- Tattoos, hair fades and baby hairs on the head, as the outfit has them
 - Eye colours
 - Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
 - **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
@@ -46,11 +47,16 @@ The game numbers these by a list called `facial_overlays.meta`, and mods often r
 - When a mod puts its own picture under one of Rockstar's names, the pack's name follows in brackets.
 - GTA Online mode leaves out what mods add.
 
+## Tattoos and hair fades
+
+The game saves hair fades and baby hairs as tattoos, and so does Menyoo. The app shows the ones an outfit puts on the head, the game's own and those from your packs, and lists them under **Hair and eyes**. Fades made to be coloured follow the hair colours. The app can't add or remove tattoos, and saving leaves the outfit's list as it is.
+
 ## Known limits
 
 - The preview has been compared with the game on two faces, one of them with an add-on head, makeup from mods and one of the game's hairstyles. The order overlays are drawn in is an assumption.
 - Whether the game's hair colour also changes painted add-on hair is not known.
-- Tattoos are not shown. That includes hair fades and baby hairs, which the game saves as tattoos on the head. Clothing items such as 3D eyelashes, body overlays and the body are not shown either.
+- The body is not shown, and neither are tattoos and overlays on it or clothing items such as 3D eyelashes.
+- Hair casts no shadow on the head, so a fade right under the hair looks a little greyer than in the game.
 - When several packs have the same makeup texture, the app takes the one loaded last. This was right for the one eyebrow that could be checked.
 - A head that no switched-on pack has is shown as another head in the preview. Its number is kept when saving.
 - Packs that number their heads their own way (folders like `mp_m_freemode_01_name`) are listed but can't be used yet. Neither can packs whose archives CodeWalker can't open.

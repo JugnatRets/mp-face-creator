@@ -243,3 +243,11 @@ if (args[0] == "thumbs") // thumbs <data> <regex> <out.bin> <rpf...> : 64x64 pic
     });
     Console.WriteLine($"{n} pictures, {bad} failed, {sw.Elapsed.TotalSeconds:F1}s");
 }
+
+if (args[0] == "uv2") // uv2 <data> <file.ydd> <out.bin> : both texture layouts of the first mesh, as u v u2 v2 for each point
+{
+    var ydd = new YddFile(); ydd.Load(File.ReadAllBytes(args[2])); var vd = ydd.Drawables[0].DrawableModels.High[0].Geometries[0].VertexData;
+    Console.WriteLine($"flags {vd.Info.Flags:X} points {vd.VertexCount}");
+    using var bw = new BinaryWriter(File.Create(args[3]));
+    for (int v = 0; v < vd.VertexCount; v++) foreach (int s in new[] { 6, 7 }) { var uv = vd.GetVector2(v, s); bw.Write(uv.X); bw.Write(uv.Y); }
+}

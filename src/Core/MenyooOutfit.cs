@@ -13,6 +13,9 @@ public sealed class OverlayValue
     public float Opacity { get; set; }
 }
 
+/// <summary>A tattoo an outfit puts on. The name is only Menyoo's label; the ID says which one it is.</summary>
+public sealed record OutfitTattoo(string Id, string Name);
+
 /// <summary>Every value the game's face natives take. Array order is the native index order.</summary>
 public sealed class Face
 {
@@ -32,6 +35,8 @@ public sealed class Face
     public int Eye { get; set; }
     public float[] Features { get; set; } = new float[20];
     public OverlayValue[] Overlays { get; set; } = [.. Enumerable.Range(0, 13).Select(_ => new OverlayValue())];
+    /// <summary>For the preview only. Saving leaves the outfit's own list as it is.</summary>
+    public OutfitTattoo[] Tattoos { get; set; } = [];
 
     public void Validate()
     {
@@ -67,6 +72,8 @@ public static partial class MenyooOutfit
         face.Hair = Int(block, "HairColour"); face.HairStreaks = Int(block, "HairColourStreaks"); face.Eye = Int(block, "EyeColour");
 
         if (HairNode(text) is { } hair) { face.Style = Clothing(hair, 2); face.StyleTexture = Clothing(hair, 3); }
+
+        face.Tattoos = [.. TattooNodes(text)];
 
         int i = 0;
         foreach (var value in FeatureNodes(block).Take(20)) face.Features[i++] = Number(value.Groups[2].Value);
@@ -154,6 +161,22 @@ public static partial class MenyooOutfit
         for (int i = 0; i < 2 && m.Success; i++) m = m.NextMatch();
         return m.Success ? m : null;
     }
+
+    static IEnumerable<OutfitTattoo> TattooNodes(string text)
+    {
+        const string close = "</TattooLogoDecals>";
+        int limit = MainPedEnd(text), start = text.IndexOf("<TattooLogoDecals", 0, limit, StringComparison.Ordinal), end = start < 0 ? -1 : text.IndexOf(close, start, limit - start, StringComparison.Ordinal);
+        if (end < 0) yield break;
+        foreach (Match m in TattooTag().Matches(text[start..end]))
+        {
+            string Attr(string name) => Regex.Match(m.Value, $"\\b{name}=\"([^\"]*)\"").Groups[1].Value;
+            if (Hash(Attr("collection")) is { } list && Hash(Attr("value")) is { } name) yield return new(PackLibrary.TattooId(list, name), System.Net.WebUtility.HtmlDecode(Attr("name")));
+        }
+    }
+
+    /// <summary>Menyoo writes hashes as 0x1a2b3c4d. Older files can have plain numbers, also negative ones.</summary>
+    static uint? Hash(string s) => s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? uint.TryParse(s.AsSpan(2), NumberStyles.HexNumber, null, out var hex) ? hex : null
+        : long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= int.MinValue and <= uint.MaxValue ? unchecked((uint)n) : null;
 
     static int Clothing(Match node, int group) => int.TryParse(node.Groups[group].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
 
@@ -248,6 +271,7 @@ public static partial class MenyooOutfit
     [GeneratedRegex(@"<(\w+)>([^<]*)</\w+>")] private static partial Regex FeatureTag();
     [GeneratedRegex(@"<(\w+)\s[^>]*>")] private static partial Regex OverlayTag();
     [GeneratedRegex(@"<(\w+)>\s*(-?\d+)\s*,\s*(-?\d+)\s*</\w+>")] private static partial Regex ClothingTag();
+    [GeneratedRegex(@"<Decal\s[^>]*>")] private static partial Regex TattooTag();
     [GeneratedRegex(@"(<ModelHash>)([^<]*)(</ModelHash>)")] private static partial Regex ModelTag();
     [GeneratedRegex(@"(<HashName>)([^<]*)(</HashName>)")] private static partial Regex NameTag();
 }
