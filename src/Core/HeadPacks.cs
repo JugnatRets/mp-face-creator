@@ -251,6 +251,8 @@ public static class HeadPacks
     static byte[] Uncompressed(Texture t, int max)
     {
         int width = t.Width, height = t.Height; var pixels = DDSIO.GetPixels(t, 0);
+        // A graphics card reads this format as black, with the value as how solid it is. CodeWalker gives solid grey.
+        if (t.Format == TextureFormat.D3DFMT_A8) for (int i = 0; i < pixels.Length; i += 4) (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]) = (0, 0, 0, pixels[i]);
         while (Math.Max(width, height) > max && Math.Min(width, height) > 1) (pixels, width, height) = (Halve(pixels, width, height), width / 2, height / 2);
         var dds = new byte[128 + pixels.Length];
         void Put(int at, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(dds.AsSpan(at), v);

@@ -141,6 +141,10 @@ Checked on every slot of the test game: 756 male and 640 female numbers.
 ## Tattoos
 Hair fades and baby hairs are tattoos too. Lists are the `*_overlays.xml` files in `common\data\effects\peds`, one for each pack: 477 tattoos on the head and 3,230 on the body in the test game.
 - **Where they are saved:** `<TattooLogoDecals>` has a `<Decal>` for each, with the hash of the list's `nameHash` as `collection` and the hash of the tattoo's `nameHash` as `value`. Menyoo passes both to `ADD_PED_DECORATION_FROM_HASHES`.
+- **Older files:** Menyoo used to write `<:anonymous>` where it now writes `<Decal>`, without the `name` label. It ignores the tag when loading, so both work. 360 of the 374 test outfits with tattoos have the old form. 98 files have an empty `<TattooLogoDecals/>` after `</PedProperties>`, where Menyoo doesn't look, so a new list must go inside.
+- **Order:** Menyoo puts them on from first to last, and adds new ones at the end.
+- **Whose they are:** the list has a `gender` for each. Of the tattoos in the test outfits, 19 were made for the other character.
+- **Alpha-only textures:** 8 of the head's textures are `D3DFMT_A8`. A graphics card reads those as black with the value as alpha. CodeWalker unpacks them as solid grey, which draws a black block.
 - **Place:** `ped.fxc` reads the tattoos through the head's second texture layout, which is the first one moved by whole numbers and flipped, so `uvPos` is a point on the head's texture with Y counted from the bottom.
 - **Size:** `scale` 0.6 x 0.5 covers the whole texture. Fitted to the baby hairs in the second picture with the middle fixed: 1.007 x 0.991 of the texture. All 200 head tattoos with that scale sit exactly in the middle, unturned. Other sizes are taken as proportional.
 - **Edges:** tattoos wrap around the back of the head. Rockstar's own ones there have their middle at 0, on the seam, and are cut in half otherwise.

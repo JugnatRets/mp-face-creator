@@ -11,8 +11,16 @@ public sealed class Tattoo
 {
     /// <summary>Its list and its name in that list, as the two hashes a saved outfit has, in hexadecimal.</summary>
     public string Id { get; set; } = "";
+    /// <summary>Its name in the list. Saved with it as a label, as Menyoo does. Empty when the list only has the hash.</summary>
+    public string Name { get; set; } = "";
     public string Title { get; set; } = "";
     public string Pack { get; set; } = "";
+    /// <summary>The pack is one of the game's own.</summary>
+    public bool Stock { get; set; }
+    /// <summary>"m" or "f" when the list says who it is for. Null for both.</summary>
+    public string? Sex { get; set; }
+    /// <summary>A fade, a hairline or baby hairs, going by its name. Mods don't always say so.</summary>
+    public bool Fade => Name.Contains("hair", StringComparison.OrdinalIgnoreCase);
     /// <summary>The middle, in parts of the head's texture. Y counts from the bottom.</summary>
     public float X { get; set; }
     public float Y { get; set; }
@@ -40,7 +48,7 @@ public sealed partial class PackLibrary
     object TattooView()
     {
         var stamp = index == null ? "" : StampId(index.Stamp); var list = index?.Tattoos ?? new();
-        return new { head = list.Head.Select(t => new { t.Id, t.Title, t.Pack, file = t.File == null ? null : $"tattoo/{stamp}/{t.Id}", t.X, t.Y, t.Width, t.Height, t.Degrees, t.Tint }), list.Body };
+        return new { head = list.Head.Select(t => new { t.Id, t.Name, t.Title, t.Pack, t.Stock, t.Sex, t.Fade, t.Texture, file = t.File == null ? null : $"tattoo/{stamp}/{t.Id}", t.X, t.Y, t.Width, t.Height, t.Degrees, t.Tint }), list.Body };
     }
 
     /// <summary>A head tattoo's texture as a DDS file. Null when no list has it.</summary>
@@ -62,13 +70,14 @@ public sealed partial class PackLibrary
         if (name.EndsWith("_overlays.xml")) pack.Tattoos[name] = GameExtractor.Text(entry.File.ExtractFile(entry) ?? []);
     }
 
-    static TattooList BuildTattoos(List<Pack> packs, Dictionary<string, (PackFile File, string Pack)> textures)
+    static TattooList BuildTattoos(List<Pack> packs, Dictionary<string, (PackFile File, string Pack)> textures, string names)
     {
+        var titles = File.Exists(names) ? MenyooTitles(File.ReadAllText(names)) : [];
         var head = new Dictionary<string, Tattoo?>();   // null for one on the body
         foreach (var pack in packs) foreach (var xml in pack.Tattoos.Values)
             foreach (var (id, tattoo, file) in ParseTattoos(xml))
             {
-                if (tattoo != null) { tattoo.Pack = pack.Name; if (textures.TryGetValue(file, out var from)) tattoo.File = from.File; }
+                if (tattoo != null) { tattoo.Pack = pack.Name; tattoo.Stock = pack.Stock; tattoo.Title = titles.GetValueOrDefault(id) ?? WithoutPack(tattoo.Title, pack.Name); if (textures.TryGetValue(file, out var from)) tattoo.File = from.File; }
                 head[id] = tattoo;
             }
         return new TattooList { Head = [.. head.Values.OfType<Tattoo>()], Body = [.. head.Where(t => t.Value == null).Select(t => t.Key)] };
@@ -88,15 +97,35 @@ public sealed partial class PackLibrary
             var id = TattooId(HashOf(list), HashOf(name)); if (!seen.Add(id)) continue;
             found.Add((id, !Text("zone").Equals("ZONE_HEAD", StringComparison.OrdinalIgnoreCase) ? null : new Tattoo
             {
-                Id = id, Title = TattooTitle(name), Texture = Text("txtHash").ToLowerInvariant(), X = Number("uvPos", "x"), Y = Number("uvPos", "y"), Width = Number("scale", "x"), Height = Number("scale", "y"), Degrees = Number("rotation", "value"),
+                Id = id, Name = name.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? "" : name, Title = TattooTitle(name), Sex = Text("gender").ToUpperInvariant() switch { "GENDER_MALE" => "m", "GENDER_FEMALE" => "f", _ => null }, Texture = Text("txtHash").ToLowerInvariant(), X = Number("uvPos", "x"), Y = Number("uvPos", "y"), Width = Number("scale", "x"), Height = Number("scale", "y"), Degrees = Number("rotation", "value"),
                 Tint = item.Element("usesTintColor")?.Attribute("value")?.Value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) == true,
             }, Text("txdHash").ToLowerInvariant()));
         }
         return found;
     }
 
+    /// <summary>The names Menyoo shows, from its PedDecalOverlays.xml. Many entries only repeat the internal name, so those are left out.</summary>
+    public static Dictionary<string, string> MenyooTitles(string xml)
+    {
+        var titles = new Dictionary<string, string>();
+        try
+        {
+            foreach (var item in XDocument.Parse(xml.TrimStart('\uFEFF')).Descendants("OVERLAY"))
+                if (item.Attribute("collection")?.Value is { } list && item.Attribute("name")?.Value is { } name && item.Attribute("caption")?.Value.Trim() is { Length: > 0 } title && !title.Contains('_')) titles[TattooId(HashOf(list), HashOf(name))] = title;
+        }
+        catch (XmlException) { }
+        return titles;
+    }
+
     static uint HashOf(string name) => name.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && uint.TryParse(name.AsSpan(2), NumberStyles.HexNumber, null, out var hash) ? hash : JenkHash.GenHash(name.ToLowerInvariant());
 
     /// <summary>MP_Tuner_Hair_001_M becomes "Tuner hair 1". The M or F only says which character it is for.</summary>
-    public static string TattooTitle(string name) => TitleOf(Regex.Replace(name.ToLowerInvariant(), "_[mf](?=_|$)", ""));
+    public static string TattooTitle(string name) => TitleOf(Regex.Replace(Regex.Replace(name.ToLowerInvariant(), "_[mf](?=_|$)", ""), "(?<=_)hair[mf](?=_|$)", "hair"));
+
+    /// <summary>"Mypack tat 12" from mypack becomes "Tattoo 12". The page shows the pack next to it.</summary>
+    static string WithoutPack(string title, string pack)
+    {
+        var words = title.Split(' ').Where(w => !w.Equals(pack, StringComparison.OrdinalIgnoreCase)).Select(w => w.Equals("tat", StringComparison.OrdinalIgnoreCase) ? "tattoo" : w).ToArray();
+        var rest = string.Join(' ', words); return rest.Length == 0 ? title : char.ToUpperInvariant(rest[0]) + rest[1..];
+    }
 }

@@ -1,7 +1,7 @@
 import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
 import { Hair } from './hair.js';
 import { release, Renderer } from './renderer.js';
-import { Tattoos } from './tattoos.js';
+import { aim, takeOff, Tattoos, wear } from './tattoos.js';
 
 const $ = id => document.getElementById(id);
 const copy = v => JSON.parse(JSON.stringify(v));
@@ -11,6 +11,7 @@ const GROUPS = { whi: 'White', bla: 'Black', lat: 'Latin', chi: 'Chinese', pak: 
 let manifest, renderer, mesh, status, palettes = {}, eyeAtlas, thumbs = new Map();
 const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '' };
 const NO_HAIR = { ready: false, busy: false, stamp: '', unreadable: [], male: [], female: [] };
+const ink = { fades: true, pack: null, both: false };   // what the tattoo picker shows. No pack means all of them.
 const random = { parts: ['shape', 'skin'], gender: 'any', group: 'any', ancestor: false, strength: 0.5 };
 
 function h(tag, props = {}, ...children) {
@@ -73,6 +74,7 @@ function refreshBar() {
   const dirty = state.last !== state.saved, missing = mesh.heads.missing(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
   if (state.mode === 'online' && mesh.hair.find(state.face.style ?? 0, state.face.male)?.set.stock === false) issues.push('add-on hair');
   if (state.mode === 'online' && manifest.overlays.some((o, k) => o.items[state.face.overlays[k].index]?.added)) issues.push('add-on makeup');
+  if (state.mode === 'online' && mesh.tattoos.sort(state.face).head.some(t => !t.stock)) issues.push('an add-on tattoo');
   $('file-name').textContent = state.file?.name ?? 'New face';
   $('file-state').textContent = dirty ? 'Not saved' : state.file ? 'Saved' : '';
   $('undo').disabled = !state.undo.length; $('redo').disabled = !state.redo.length;
@@ -227,21 +229,36 @@ function hairPicker() {
   const grid = h('div', { class: 'faces hairs', tabIndex: -1 }, styles.map(i => h('button', { type: 'button', class: 'face', title: online ? hairTitle(i, male) : `${hairTitle(i, male)}, ID ${i}`, 'aria-label': hairTitle(i, male), 'aria-pressed': String(i === id), onclick: () => choose(i) }, hairShot(i, male), i < 16 && manifest.hair ? h('span', { class: 'clip' }, hairTitle(i, male)) : String(i))));
   const turn = d => choose(id, (Math.max(0, face.styleTexture) + d + found.textures) % found.textures);
   return h('section', { class: 'group' }, head,
-    !online && groups.length > 1 && h('label', { class: 'field' }, h('span', {}, 'Styles from'), h('select', { 'aria-label': 'Styles from', onchange: e => { state.hairPack = e.target.value; hairScroll = 0; drawPanel(); } }, groups.map(([pack, list]) => h('option', { value: pack, selected: pack === shown }, `${pack || 'The game'} (${size(list)})`)))),
+    !online && groups.length > 1 && h('label', { class: 'field' }, h('span', {}, 'Styles from'), h('select', { 'aria-label': 'Styles from', onchange: e => { state.hairPack = e.target.value; scrolls.hair = 0; drawPanel(); } }, groups.map(([pack, list]) => h('option', { value: pack, selected: pack === shown }, `${pack || 'The game'} (${size(list)})`)))),
     grid,
     found?.textures > 1 && !online && h('div', { class: 'field' }, h('span', {}, 'Texture'), h('div', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Previous texture', onclick: () => turn(-1) }, '‹'), h('span', { class: 'middle' }, `${Math.max(0, face.styleTexture) + 1} of ${found.textures}`), h('button', { type: 'button', 'aria-label': 'Next texture', onclick: () => turn(1) }, '›'))),
     view.unreadable.length > 0 && h('p', { class: 'note warn' }, `Couldn’t open ${listed(view.unreadable)}, so hair numbers after ${view.unreadable.length > 1 ? 'those packs' : 'that pack'} may be off.`));
 }
 
-/** The outfit's tattoos that are on the head, and a word about the ones the preview leaves out. Nothing when it has none. */
-function tattooList() {
-  if (!mesh.hair.view.ready || !state.face.tattoos?.length) return null;
-  const { head, body, missing } = mesh.tattoos.sort(state.face), count = n => `${n} ${n === 1 ? 'tattoo' : 'tattoos'}`;
-  return h('section', { class: 'group' }, h('h3', {}, 'Tattoos and hair fades'),
-    head.length > 0 && h('ul', { class: 'plain-list' }, head.map(t => h('li', {}, t.title, h('small', {}, `from ${t.pack}`)))),
-    body.length > 0 && h('p', { class: 'note' }, `This outfit ${head.length ? 'also ' : ''}has ${count(body.length)} on the body, which the preview doesn’t show.`),
-    missing.length > 0 && h('p', { class: 'note warn' }, `No pack your game loads has ${listed(missing.map(t => t.name || `tattoo ${t.id}`))}, so ${missing.length > 1 ? 'they show' : 'it shows'} nothing.`),
-    h('p', { class: 'note' }, 'They come from the outfit, and saving keeps them.'));
+/** Tattoos on the head: what this face wears, then the ones to pick from. Hair fades and baby hairs are tattoos too. */
+function tattooPicker() {
+  if (!mesh.hair.view.ready) return null;
+  const { face } = state, online = state.mode === 'online', { head, body, missing } = mesh.tattoos.sort(face), worn = new Set(head.map(t => t.id)), count = n => `${n} ${n === 1 ? 'tattoo' : 'tattoos'}`;
+  const groups = mesh.tattoos.groups(face.male, ink.fades, { both: ink.both && !online, stock: online }), all = groups.flatMap(([, list]) => list), shown = groups.find(([pack]) => pack === ink.pack)?.[1] ?? all;
+  const from = t => t.stock ? 'from the game' : `from ${t.pack}`, others = face.male ? 'women’s' : 'men’s';
+  const toggle = t => {
+    // The list above the grid gets longer or shorter. Scroll by as much, so the grid stays under the mouse.
+    const top = () => document.querySelector('.inks').getBoundingClientRect().top, before = top(), on = !worn.has(t.id);
+    edit(f => (on ? wear : takeOff)(f, t)); drawPanel(); $('panel').scrollTop += top() - before;
+    // Turn the head when the new one would be out of sight.
+    const { yaw } = aim(mesh, t); if (on && !t.fade && Math.cos(yaw - renderer.camera.yaw) < .4) { renderer.camera.yaw = yaw; renderer.draw(); cameraBar(null); }
+  };
+  const browse = change => { Object.assign(ink, change); scrolls.ink = 0; drawPanel(); };
+  const kind = (fades, label) => h('button', { type: 'button', 'aria-pressed': String(ink.fades === fades), onclick: () => browse({ fades, pack: null }) }, label);
+  return h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Hair fades and head tattoos'), h('div', { class: 'segmented' }, kind(true, 'Hair fades'), kind(false, 'Tattoos'))),
+    head.length > 0 && h('ul', { class: 'worn' }, head.map(t => h('li', {}, tattooShot(t), h('span', {}, t.title, h('small', {}, from(t))), h('button', { type: 'button', 'aria-label': `Remove ${t.title}`, onclick: () => toggle(t) }, 'Remove')))),
+    body.length > 0 && h('p', { class: 'note' }, `This outfit ${head.length ? 'also ' : ''}has ${count(body.length)} on the body. The preview doesn’t show ${body.length > 1 ? 'them' : 'it'}, and saving keeps ${body.length > 1 ? 'them' : 'it'}.`),
+    missing.length > 0 && h('p', { class: 'note warn' }, `No pack your game loads has ${listed(missing.map(t => t.name || `tattoo ${t.id}`))}, so ${missing.length > 1 ? 'they show' : 'it shows'} nothing. Saving keeps ${missing.length > 1 ? 'them' : 'it'}.`),
+    !online && groups.length > 1 && h('label', { class: 'field' }, h('span', {}, 'From'), h('select', { 'aria-label': 'Tattoos from', onchange: e => browse({ pack: e.target.value === '*' ? null : e.target.value }) },
+      h('option', { value: '*' }, `All packs (${all.length})`), groups.map(([pack, list]) => h('option', { value: pack, selected: pack === ink.pack }, `${pack || 'The game'} (${list.length})`)))),
+    h('div', { class: 'faces hairs inks', tabIndex: -1, 'aria-label': ink.fades ? 'Hair fades' : 'Head tattoos', role: 'group' }, shown.map(t => h('button', { type: 'button', class: 'face', title: `${t.title}, ${from(t)}`, 'aria-pressed': String(worn.has(t.id)), onclick: () => toggle(t) }, tattooShot(t), h('span', { class: 'clip' }, t.title)))),
+    !online && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ink.both, onchange: e => browse({ both: e.target.checked }) }), `Also show the ${others}`),
+    h('p', { class: 'note' }, 'You can wear several. Pick one again to take it off.'));
 }
 
 function hairPanel() {
@@ -253,7 +270,7 @@ function hairPanel() {
   return [hairPicker(),
     h('section', { class: 'group' }, h('h3', {}, 'Hair colour'), chips('Main colour', 'hair', face.hair, (f, v) => { f.hair = v; }, allowed), chips('Highlights', 'hair', face.hairStreaks, (f, v) => { f.hairStreaks = v; }, allowed),
       full && h('p', { class: 'note' }, 'Some add-on styles are painted in their own colours, so these don’t change them.')),
-    tattooList(), overlay(2), overlay(1),
+    tattooPicker(), overlay(2), overlay(1),
     h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Eye colour'), h('span', { class: 'note' }, manifest.eyes[face.eye] ?? `ID ${face.eye}`)), eyes),
   ];
 }
@@ -292,7 +309,7 @@ let drawnTab = -1;
 function drawPanel() {
   const top = drawnTab === state.tab ? $('panel').scrollTop : 0, focused = document.activeElement?.closest('#panel') ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.title : null;
   $('panel').replaceChildren(...PANELS[state.tab]().flat(9).filter(Boolean));
-  $('panel').scrollTop = top; drawnTab = state.tab; watchHairs();
+  $('panel').scrollTop = top; drawnTab = state.tab; watchGrids();
   if (focused) [...$('panel').querySelectorAll('button, input, select')].find(e => (e.getAttribute('aria-label') ?? e.title) === focused)?.focus({ preventScroll: true });
   $('tabs').replaceChildren(...TABS.map((t, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(i === state.tab), onclick: () => { state.tab = i; drawPanel(); } }, t)));
 }
@@ -328,15 +345,17 @@ function listOutfits() {
 function opened(o) { if (o.cancelled) return; $('outfits').close(); load(o.face, { path: o.path, name: o.name }); }
 
 function stored(file, text) { state.file = file; state.saved = state.last; state.original = copy(state.face); refreshBar(); toast(text); }
+/** The face to save. Untouched tattoos are left out, so the file keeps the list it has. */
+const outgoing = () => ({ ...state.face, tattoos: JSON.stringify(state.face.tattoos) === JSON.stringify(state.original.tattoos) ? null : state.face.tattoos });
 const save = attempt(async () => {
   if (!state.file) return saveNew();
-  const file = await api('outfit/save', { path: state.file.path, face: state.face });
+  const file = await api('outfit/save', { path: state.file.path, face: outgoing() });
   stored(file, `Saved the face into ${file.name}. The first version is kept as ${file.name}.xml.bak.`);
 });
 const saveNew = attempt(async () => {
   let name = state.file ? `${state.file.name} copy` : 'New face';
   if (!status.desktop) { name = await ask('Save as a new outfit', state.file ? `It keeps the clothes from ${state.file.name}.` : 'It goes into Menyoo’s outfit folder. It holds the face only, no clothes.', 'Save', name); if (name == null) return; }
-  const file = await api('outfit/new', { name, face: state.face, from: state.file?.path });
+  const file = await api('outfit/new', { name, face: outgoing(), from: state.file?.path });
   if (!file.cancelled) stored(file, `Saved ${file.name}. Load it in Menyoo’s outfit menu.`);
 });
 
@@ -369,6 +388,7 @@ function setupStage() {
   const compare = $('compare'), hold = on => { renderer.show(on ? state.original : state.face).catch(e => toast(e.message, true)); };
   compare.addEventListener('pointerdown', () => hold(true)); for (const end of ['pointerup', 'pointerleave', 'blur']) compare.addEventListener(end, () => hold(false));
   compare.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat) hold(true); }); compare.addEventListener('keyup', () => hold(false));
+  $('hide-hair').onclick = e => { renderer.bald = !renderer.bald; e.currentTarget.setAttribute('aria-pressed', String(renderer.bald)); renderer.draw(); };
   cameraBar('front');
 }
 
@@ -391,55 +411,67 @@ async function drawThumbs() {
   } finally { release(maker); }
 }
 
-// ---------- hairstyle pictures ----------
+// ---------- hairstyle and tattoo pictures ----------
 
-const hairShots = new Map(), hairQueue = new Set(); let hairMaker, hairDrawing = false, hairScroll = 0;
-const hairKey = (id, male) => mesh.hair.url(id, 0, male, 512);
-function hairShot(id, male) {
-  const key = hairKey(id, male), c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.hair = key; c.dataset.style = id;
-  if (hairShots.has(key)) c.getContext('2d').drawImage(hairShots.get(key), 0, 0);
+const shots = new Map(), shotQueue = new Set(), scrolls = { hair: 0, ink: 0 }; let shotMaker, shotBusy = false, hairFor;
+
+/** A picture that is drawn once it comes into view: some packs have 250 styles, and a few of those are huge. `make` draws it. */
+function lazyShot(key, failed, make) {
+  const c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.shot = key; c.make = make; c.failed = failed;
+  if (shots.has(key)) c.getContext('2d').drawImage(shots.get(key), 0, 0);
   return c;
 }
+const bare = male => { const face = newFace(male); face.overlays.forEach(o => { o.index = NONE; }); return face; };
 
-/** Only pictures on screen are drawn: some packs have 250 styles, and a few of those are huge. */
-const hairSeen = new IntersectionObserver(entries => {
-  for (const { target, isIntersecting } of entries) if (isIntersecting) hairQueue.add(target); else hairQueue.delete(target);
-  drawHairs();
+function hairShot(id, male) {
+  const key = mesh.hair.url(id, 0, male, 512);
+  return lazyShot(key, 'This style couldn’t be read.', async maker => {
+    try { maker.hair = await maker.loadHair(key); maker.tint = [4, 4]; return await maker.picture(bare(male), 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 }); }
+    finally { maker.hair = null; maker.dropHair(key); }
+  });
+}
+function tattooShot(t) {
+  const { male } = state.face;
+  return lazyShot(`${t.file} ${male}`, 'This tattoo couldn’t be read.', async maker => {
+    const face = bare(male); wear(face, t);
+    try { return await maker.picture(face, 96, aim(mesh, t)); } finally { maker.forget(t.file); }
+  });
+}
+
+const shotSeen = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) if (isIntersecting) shotQueue.add(target); else shotQueue.delete(target);
+  drawShots();
 }, { rootMargin: '120px' });
 
-function watchHairs() {
-  hairSeen.disconnect(); hairQueue.clear();
-  const grid = document.querySelector('.hairs'); if (!grid) return;
-  grid.onscroll = () => { hairScroll = grid.scrollTop; };
+function watchGrids() {
+  shotSeen.disconnect(); shotQueue.clear();
+  $('panel').querySelectorAll('canvas[data-shot]').forEach(c => { if (!shots.has(c.dataset.shot)) shotSeen.observe(c); });
+  const hairs = document.querySelector('.hairs:not(.inks)'), inks = document.querySelector('.inks');
+  for (const [name, grid] of [['hair', hairs], ['ink', inks]]) if (grid) { grid.scrollTop = scrolls[name]; grid.onscroll = () => { scrolls[name] = grid.scrollTop; }; }
+  if (!hairs) return;
   // Stay where the list was, unless another style, face or pack was picked and the style isn't in view.
-  const chosen = grid.querySelector('[aria-pressed=true]'), { face } = state, now = [state.file?.path, face.male, face.style ?? 0, state.hairPack].join();
-  grid.scrollTop = hairScroll;
-  if (hairFor !== now) {
-    hairFor = now; const top = chosen ? chosen.offsetTop - grid.offsetTop : 0;
-    if (!chosen || top < grid.scrollTop || top + chosen.offsetHeight > grid.scrollTop + grid.clientHeight) grid.scrollTop = chosen ? top - 90 : 0;
-  }
-  grid.querySelectorAll('canvas').forEach(c => { if (!hairShots.has(c.dataset.hair)) hairSeen.observe(c); });
+  const chosen = hairs.querySelector('[aria-pressed=true]'), { face } = state, now = [state.file?.path, face.male, face.style ?? 0, state.hairPack].join();
+  if (hairFor === now) return;
+  hairFor = now; const top = chosen ? chosen.offsetTop - hairs.offsetTop : 0;
+  if (!chosen || top < hairs.scrollTop || top + chosen.offsetHeight > hairs.scrollTop + hairs.clientHeight) hairs.scrollTop = chosen ? top - 90 : 0;
 }
-let hairFor;
 
-async function drawHairs() {
-  if (hairDrawing) return;
-  hairDrawing = true;
+async function drawShots() {
+  if (shotBusy) return;
+  shotBusy = true;
   try {
-    while (hairQueue.size) {
-      const canvas = hairQueue.values().next().value, key = canvas.dataset.hair, { male } = state.face; hairQueue.delete(canvas); hairSeen.unobserve(canvas);
+    while (shotQueue.size) {
+      const canvas = shotQueue.values().next().value, key = canvas.dataset.shot; shotQueue.delete(canvas); shotSeen.unobserve(canvas);
       if (!canvas.isConnected) continue;
-      if (!hairShots.has(key)) {
-        hairMaker ??= new Renderer(document.createElement('canvas'), manifest, mesh, 512);
-        const blank = newFace(male); blank.overlays.forEach(o => { o.index = NONE; });
-        try { hairMaker.hair = await hairMaker.loadHair(key); hairMaker.tint = [4, 4]; hairShots.set(key, await hairMaker.picture(blank, 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 })); }
-        catch { hairShots.set(key, h('canvas', { width: 1, height: 1 })); canvas.title = 'This style couldn’t be read.'; }
-        finally { hairMaker.hair = null; hairMaker.dropHair(key); }
+      if (!shots.has(key)) {
+        shotMaker ??= new Renderer(document.createElement('canvas'), manifest, mesh, 512);
+        shots.set(key, await canvas.make(shotMaker).catch(() => null) ?? h('canvas', { width: 1, height: 1 }));
       }
-      document.querySelectorAll('.hairs canvas').forEach(c => { if (c.dataset.hair === key) c.getContext('2d').drawImage(hairShots.get(key), 0, 0); });
+      const picture = shots.get(key);
+      document.querySelectorAll('canvas[data-shot]').forEach(c => { if (c.dataset.shot !== key) return; c.getContext('2d').drawImage(picture, 0, 0); if (picture.width === 1) c.title = c.failed; });
       await new Promise(r => setTimeout(r));
     }
-  } finally { hairDrawing = false; }
+  } finally { shotBusy = false; }
 }
 
 /** Uses the hair, makeup and tattoo lists from last time at once, and checks in the background whether the packs changed. */
@@ -448,7 +480,7 @@ async function startPacks() {
   use(await api('packs'));
   let view = await api('packs/refresh', {});
   while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('packs'); }
-  if (view.stamp !== mesh.hair.view.stamp || view.error || !mesh.hair.view.ready) { hairShots.clear(); use(view); }
+  if (view.stamp !== mesh.hair.view.stamp || view.error || !mesh.hair.view.ready) { shots.clear(); use(view); }
   if (view.error) toast(view.error, true);
 }
 

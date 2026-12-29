@@ -260,9 +260,12 @@ export class Renderer {
     [shape.positions, shape.normals].forEach((data, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); });
   }
 
+  /** Frees a texture that won't be needed again soon. */
+  forget(name) { const texture = this.textures.get(name); this.textures.delete(name); texture?.then(t => this.gl.deleteTexture(t.texture), () => {}); }
+
   /** Call after the packs' lists changed: the same number may now be another texture. */
   relist() {
-    for (const [name, texture] of this.textures) if (/^(makeup|tattoo)\//.test(name)) { this.textures.delete(name); texture.then(t => this.gl.deleteTexture(t.texture), () => {}); }
+    for (const name of [...this.textures.keys()]) if (/^(makeup|tattoo)\//.test(name)) this.forget(name);
     this.skinKey = null;
   }
 
@@ -341,7 +344,7 @@ export class Renderer {
     gl.uniform4fv(at.eyeRect, EYE_RECT);
     [['skin', this.skin], ['bump', this.bump], ['spec', this.spec]].forEach(([name, target], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, target.front.texture); gl.uniform1i(at[name], i); });
     gl.bindVertexArray(this.vao); gl.drawElements(gl.TRIANGLES, this.mesh.indices.length, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null);
-    if (this.hair && this.palette) this.paintHair(projection, view);
+    if (this.hair && this.palette && !this.bald) this.paintHair(projection, view);
   }
 
   paintHair(projection, view) {

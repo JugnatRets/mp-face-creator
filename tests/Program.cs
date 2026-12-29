@@ -136,12 +136,31 @@ if (args.Length > 2)
 
 // Tattoos: the outfit names a list and a tattoo by hash, and the lists say where on the head it goes.
 var inked = "<OutfitPedData><ModelHash>0x9c9effd8</ModelHash><PedProperties><HeadFeatures WasInArray=\"true\"></HeadFeatures><TattooLogoDecals><Decal collection=\"0x0000000a\" value=\"-1\" name=\"Tom &amp; Jerry\" /><Decal collection=\"12\" value=\"0xBC614E\" /><Decal collection=\"?\" value=\"1\" /></TattooLogoDecals></PedProperties><SpoonerAttachments><TattooLogoDecals><Decal collection=\"1\" value=\"1\" /></TattooLogoDecals></SpoonerAttachments></OutfitPedData>";
-Check("an outfit's tattoos are read, without those of attached peds", MenyooOutfit.Parse(inked)!.Tattoos.SequenceEqual([new("0000000affffffff", "Tom & Jerry"), new("0000000c00bc614e", "")]));
-var bare = MenyooOutfit.Parse(inked)!; bare.Tattoos = []; Check("saving leaves the outfit's tattoo list alone", MenyooOutfit.Parse(MenyooOutfit.Replace(inked, bare))!.Tattoos.Length == 2 && MenyooOutfit.Parse(created)!.Tattoos.Length == 0);
+Check("an outfit's tattoos are read, without those of attached peds", MenyooOutfit.Parse(inked)!.Tattoos!.SequenceEqual([new("0000000affffffff", "Tom & Jerry"), new("0000000c00bc614e", "")]));
+Check("tattoos in the form older Menyoo versions wrote are read", MenyooOutfit.Parse(inked.Replace("<Decal ", "<:anonymous "))!.Tattoos!.SequenceEqual(MenyooOutfit.Parse(inked)!.Tattoos!));
+string Inked(string text, params OutfitTattoo[]? tattoos) { var f = MenyooOutfit.Parse(text)!; f.Tattoos = tattoos; return MenyooOutfit.Replace(text, f); }
+string List(string text) => Regex.Match(text, "<TattooLogoDecals.*?(?=<DamagePacks|</PedProperties>)", RegexOptions.Singleline).Value;
+OutfitTattoo tom = new("0000000affffffff", "Tom & Jerry"), plain = new("0000000c00bc614e", ""), extra = new("8a885d38e72aa018", "A \"b\" <c>");
+Check("a face without a tattoo list leaves the outfit's alone", List(Inked(inked, null)) == List(inked) && List(Inked(inked, tom, plain)) == List(inked) && MenyooOutfit.Parse(created)!.Tattoos!.Length == 0);
+Check("removing a tattoo leaves the others and what can't be read", List(Inked(inked, plain)) == List(inked).Replace("<Decal collection=\"0x0000000a\" value=\"-1\" name=\"Tom &amp; Jerry\" />", ""));
+Check("a new tattoo goes at the end, the way Menyoo writes it", List(Inked(inked, tom, plain, extra)) == List(inked).Replace("</Tattoo", "<Decal collection=\"0x8a885d38\" value=\"0xe72aa018\" name=\"A &quot;b&quot; &lt;c&gt;\" /></Tattoo") && MenyooOutfit.Parse(Inked(inked, tom, plain, extra))!.Tattoos![2] == extra);
+Check("the order the page shows is the order saved", MenyooOutfit.Parse(Inked(inked, plain, tom))!.Tattoos!.SequenceEqual([plain, tom]) && MenyooOutfit.Parse(Inked(inked, extra, plain, tom))!.Tattoos!.SequenceEqual([extra, plain, tom]));
+Check("an attached ped keeps its own tattoos", Inked(inked, extra).EndsWith(inked[inked.IndexOf("<SpoonerAttachments")..]));
+const string Lined = "<OutfitPedData>\r\n\t<PedProperties>\r\n\t\t<HeadFeatures WasInArray=\"true\"></HeadFeatures>\r\n\t\t<TattooLogoDecals>\r\n\t\t\t<:anonymous collection=\"0x1\" value=\"0x2\" />\r\n\t\t</TattooLogoDecals>\r\n\t\t<DamagePacks />\r\n\t</PedProperties>\r\n</OutfitPedData>"; OutfitTattoo old = new("0000000100000002", "");
+var two = Lined.Replace("\t\t</Tattoo", "\t\t\t<Decal collection=\"0x8a885d38\" value=\"0xe72aa018\" name=\"x\" />\r\n\t\t</Tattoo"); extra = extra with { Name = "x" };
+Check("lines and indents stay tidy", List(Inked(Lined, old, extra)) == List(two) && List(Inked(two, old)) == List(Lined) && List(Inked(two, extra)) == List(two).Replace("\t\t\t<:anonymous collection=\"0x1\" value=\"0x2\" />\r\n", ""));
+Check("an emptied list is written the way Menyoo writes one", List(Inked(two)) == "<TattooLogoDecals />\r\n\t\t" && List(Inked(Inked(two), old with { Name = "" })) == List(Lined).Replace(":anonymous collection=\"0x1\" value=\"0x2\"", "Decal collection=\"0x00000001\" value=\"0x00000002\""));
+var unlisted = Regex.Replace(Lined, "\\s*<TattooLogoDecals>.*</TattooLogoDecals>", "", RegexOptions.Singleline).Replace("</PedProperties>", "</PedProperties>\r\n\t<TattooLogoDecals/>");
+Check("a missing list is added where Menyoo looks for it", List(Inked(unlisted, extra)) == List(two).Replace("\t\t\t<:anonymous collection=\"0x1\" value=\"0x2\" />\r\n", "") && Inked(unlisted, extra).EndsWith("</PedProperties>\r\n\t<TattooLogoDecals/>\r\n</OutfitPedData>"));
+face.Tattoos = [tom, extra]; Check("a new outfit keeps the tattoos", MenyooOutfit.Parse(MenyooOutfit.Create(face))!.Tattoos!.SequenceEqual(face.Tattoos)); face.Tattoos = null;
+Check("damaged tattoo IDs are refused", new[] { "", "12", "0000000AFFFFFFFF", "0000000a\" /><x a=\"", "0000000affffffff\n" }.All(id => Throws(() => Inked(inked, new OutfitTattoo(id, "")))));
 string Item(string name, string zone, string more = "") => $"<Item><uvPos x=\"0.250000\" y=\"0.7\" /><scale x=\"-0.1\" y=\"0.2\" /><rotation value=\"-12.5\" /><nameHash>{name}</nameHash><txdHash>File_1</txdHash><txtHash>Picture_1</txtHash><zone>{zone}</zone>{more}</Item>";
-var inks = PackLibrary.ParseTattoos("\uFEFF<?xml version=\"1.0\"?>\n<PedDecorationCollection><presets>" + Item("MP_Ab_Hair_001_M", "ZONE_HEAD", "<usesTintColor value=\"true\" />") + Item("arm", "ZONE_LEFT_ARM") + Item("0x0000002A", "ZONE_HEAD") + Item("ARM", "ZONE_HEAD") + "</presets><nameHash>some_overlays</nameHash></PedDecorationCollection>");
+var inks = PackLibrary.ParseTattoos("\uFEFF<?xml version=\"1.0\"?>\n<PedDecorationCollection><presets>" + Item("MP_Ab_Hair_001_M", "ZONE_HEAD", "<usesTintColor value=\"true\" /><gender>GENDER_MALE</gender>") + Item("arm", "ZONE_LEFT_ARM") + Item("0x0000002A", "ZONE_HEAD") + Item("ARM", "ZONE_HEAD") + "</presets><nameHash>some_overlays</nameHash></PedDecorationCollection>");
 Check("a tattoo list is read, first of a name only", inks.Count == 3 && inks[1].Tattoo == null && inks[2].Id.EndsWith("0000002a") && inks.All(t => t.Id[..8] == inks[0].Id[..8]) && inks[0].File == "file_1");
 Check("a tattoo's place, size and colour are read", inks[0].Tattoo is { X: 0.25f, Y: 0.7f, Width: -0.1f, Height: 0.2f, Degrees: -12.5f, Tint: true, Texture: "picture_1", Title: "Ab hair 1" } && inks[2].Tattoo is { Tint: false });
+Check("a tattoo's name and who it is for are read", inks[0].Tattoo is { Name: "MP_Ab_Hair_001_M", Sex: "m", Fade: true } && inks[2].Tattoo is { Name: "", Sex: null, Fade: false });
+var titles = PackLibrary.MenyooTitles("<PedDecalOverlays><Ped><T><Z><OVERLAY collection=\"SOME_overlays\" name=\"ARM\" caption=\"Tom &amp; Jerry\" /><OVERLAY collection=\"some_overlays\" name=\"mp_x_1\" caption=\"mp_x_1\" /></Z></T></Ped></PedDecalOverlays>");
+Check("Menyoo's names are read, without the ones that only repeat the internal name", titles.Count == 1 && titles[inks[1].Id] == "Tom & Jerry" && PackLibrary.MenyooTitles("<PedDecalOverlays>").Count == 0);
 Check("a broken tattoo list is skipped", PackLibrary.ParseTattoos("<PedDecorationCollection><presets>").Count == 0 && PackLibrary.ParseTattoos("<Other />").Count == 0);
 
 // Makeup lists: the position counts, whatever the entry's tag is called and whichever categories are missing.
@@ -179,11 +198,12 @@ if (args.Length > 2)
                 if (!Name(i).StartsWith("makeup/")) { if (File.Exists(Path.Combine(args[2], "tex", Name(i) + map + ".dds"))) cached++; else { broken++; Console.WriteLine("  not in the cache: " + Name(i) + map); } }
                 else if (library.ReadOverlay(Name(i).Split('/')[^1] + map) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { broken++; Console.WriteLine("  unreadable: " + Name(i) + map); }
         Check("every texture in the makeup lists can be read", broken == 0 && cached > 0);
-        var tattoos = view.GetProperty("tattoos"); var onHead = tattoos.GetProperty("head").EnumerateArray().ToList(); var known = onHead.Select(t => t.GetProperty("id").GetString()!).Concat(tattoos.GetProperty("body").EnumerateArray().Select(t => t.GetString()!)).ToHashSet(); int unread = 0;
-        Parallel.ForEach(onHead.Where(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String), new ParallelOptions { MaxDegreeOfParallelism = 2 }, t => { if (library.ReadTattoo(t.GetProperty("id").GetString()!) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { Interlocked.Increment(ref unread); Console.WriteLine("  unreadable tattoo: " + t); } });
+        var tattoos = view.GetProperty("tattoos"); var onHead = tattoos.GetProperty("head").EnumerateArray().ToList(); var known = onHead.Select(t => t.GetProperty("id").GetString()!).Concat(tattoos.GetProperty("body").EnumerateArray().Select(t => t.GetString()!)).ToHashSet(); int unread = 0, blocks = 0;
+        Parallel.ForEach(onHead.Where(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String), new ParallelOptions { MaxDegreeOfParallelism = 2 }, t => { if (library.ReadTattoo(t.GetProperty("id").GetString()!) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { Interlocked.Increment(ref unread); Console.WriteLine("  unreadable tattoo: " + t); } else if (BitConverter.ToUInt32(dds, 84) == 0 && !Enumerable.Range(0, (dds.Length - 128) / 4).Any(i => dds[131 + i * 4] < 255)) { Interlocked.Increment(ref blocks); Console.WriteLine("  a solid block: " + t); } });
         var saved = Directory.EnumerateFiles(args[0], "*.xml", SearchOption.AllDirectories).Select(MenyooOutfit.Read).SelectMany(f => f?.Tattoos ?? []).ToList();
         Console.WriteLine($"tattoos: {onHead.Count} on the head, {known.Count - onHead.Count} on the body; outfits wear {saved.Count}, {saved.Count(t => !known.Contains(t.Id))} of them not in any pack");
-        Check("every head tattoo's texture can be read", onHead.Count > 100 && unread == 0 && onHead.All(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String)); Check("the tattoos in real outfits are found", saved.All(t => known.Contains(t.Id)));
+        Check("no head tattoo has lost its transparency", blocks == 0); Check("every head tattoo's texture can be read", onHead.Count > 100 && unread == 0 && onHead.All(t => t.GetProperty("file").ValueKind == System.Text.Json.JsonValueKind.String)); Check("the tattoos in real outfits are found, apart from ones a pack no longer has", saved.Count(t => !known.Contains(t.Id)) <= saved.Count / 20);
+        Check("the game's own head tattoos are there for both", new[] { "m", "f" }.All(sex => new[] { true, false }.All(fade => onHead.Count(t => t.GetProperty("stock").GetBoolean() && t.GetProperty("fade").GetBoolean() == fade && (t.GetProperty("sex").GetString() ?? sex) == sex) > 10)));
         library.SetMakeup(false); Check("the makeup switch is remembered", !View(new PackLibrary(temp, args[2])).GetProperty("makeup").GetProperty("on").GetBoolean());
         var again = new PackLibrary(temp, args[2]); Check("the hair list is there at once next time", System.Text.Json.JsonSerializer.SerializeToElement(again.View(), options) is var v2 && v2.GetProperty("ready").GetBoolean() && v2.GetProperty("stamp").GetString() == view.GetProperty("stamp").GetString());
     }
@@ -192,7 +212,7 @@ if (args.Length > 2)
 
 if (args.Length > 0)
 {
-    int styled = 0, hairWrong = 0, files = 0, same = 0, outside = 0;
+    int styled = 0, hairWrong = 0, inkWrong = 0, inkedFiles = 0, files = 0, same = 0, outside = 0;
     foreach (var f in Directory.EnumerateFiles(args[0], "*.xml", SearchOption.AllDirectories))
     {
         var text = Encoding.Latin1.GetString(File.ReadAllBytes(f)); var original = MenyooOutfit.Parse(text);
@@ -206,12 +226,21 @@ if (args.Length > 0)
             int at = Enumerable.Range(0, Math.Min(changed.Length, rewritten.Length)).FirstOrDefault(i => changed[i] != rewritten[i], -1), tail = 1; while (changed[^tail] == rewritten[^tail]) tail++;
             if (MenyooOutfit.Parse(changed) is not { StyleTexture: 3 } c || c.Style != style + 1 || changed.Length - tail - at > 12) { hairWrong++; Console.WriteLine("  hair change touched more than the hair: " + f); }
         }
+        // Adding a tattoo and taking it off again must bring back the same file. With one of the outfit's own taken off, everything else must stay.
+        var tattoo = new OutfitTattoo("0123456789abcdef", "test"); string With(params OutfitTattoo[] tattoos) { var f2 = MenyooOutfit.Parse(text)!; f2.Tattoos = tattoos; return MenyooOutfit.Replace(text, f2); }
+        string Back(string t) { var f2 = MenyooOutfit.Parse(t)!; f2.Tattoos = original.Tattoos; return MenyooOutfit.Replace(t, f2); }
+        var own = original.Tattoos!; var more = With([.. own, tattoo]); string Loose(string t) => Regex.Replace(t, @"\s*<TattooLogoDecals ?/>", "");
+        bool right = MenyooOutfit.Parse(more)!.Tattoos!.SequenceEqual([.. own, tattoo]) && more.IndexOf("0x89abcdef") < more.IndexOf("</PedProperties>") && (own.Length > 0 ? Back(more) == rewritten : Loose(Back(more)) == Loose(rewritten));
+        if (own.Length > 0) { inkedFiles++; var less = With(own[1..]); right &= MenyooOutfit.Parse(less)!.Tattoos!.SequenceEqual(own[1..]) && Regex.Replace(less, @"\s*<TattooLogoDecals(?: ?/>|>.*?</TattooLogoDecals>)", "", RegexOptions.Singleline) == Regex.Replace(rewritten, @"\s*<TattooLogoDecals(?: ?/>|>.*?</TattooLogoDecals>)", "", RegexOptions.Singleline); }
+        if (!right) { inkWrong++; if (inkWrong < 5) Console.WriteLine("  tattoo change went wrong: " + f); }
         if (Same(original, MenyooOutfit.Parse(rewritten)!) && MenyooOutfit.Parse(rewritten)!.Style == original.Style) same++; else if (files - same < 5) Console.WriteLine("  value changed: " + f);
         string Rest(string t) { int a = t.IndexOf("<HeadFeatures"), b = t.IndexOf("</HeadFeatures>"); return t[..a] + t[b..]; }
         if (Rest(text) == Rest(rewritten)) outside++; else if (files - outside < 5) Console.WriteLine("  other text changed: " + f);
     }
     Console.WriteLine($"real outfits: {files} read, {same} keep every value, {outside} unchanged outside the face, {styled} with a hairstyle");
     Check("changing the hair of real outfits touches only the hair", styled > 0 && hairWrong == 0);
+    Console.WriteLine($"{inkedFiles} real outfits have tattoos");
+    Check("changing the tattoos of real outfits touches only that list", inkedFiles > 0 && inkWrong == 0);
     Check("real outfits survive a round trip", files > 0 && same == files && outside == files);
 }
 Console.WriteLine($"{passed} passed, {failed} failed");

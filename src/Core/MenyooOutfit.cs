@@ -35,8 +35,8 @@ public sealed class Face
     public int Eye { get; set; }
     public float[] Features { get; set; } = new float[20];
     public OverlayValue[] Overlays { get; set; } = [.. Enumerable.Range(0, 13).Select(_ => new OverlayValue())];
-    /// <summary>For the preview only. Saving leaves the outfit's own list as it is.</summary>
-    public OutfitTattoo[] Tattoos { get; set; } = [];
+    /// <summary>All of the outfit's tattoos in the order the game puts them on, body ones included. Null leaves the outfit's own list as it is.</summary>
+    public OutfitTattoo[]? Tattoos { get; set; }
 
     public void Validate()
     {
@@ -44,6 +44,7 @@ public sealed class Face
         if (Shape.Concat(Skin).Any(i => i is < 0 or > 255)) throw new InvalidDataException("A parent ID is out of range.");
         if (Style is < -1 or > 65535 || StyleTexture is < -1 or > 255) throw new InvalidDataException("The hair number is out of range.");
         if (Features.Append(ShapeMix).Append(SkinMix).Append(ThirdMix).Concat(Overlays.Select(o => o.Opacity)).Any(f => !float.IsFinite(f))) throw new InvalidDataException("A slider value is not a number.");
+        if (Tattoos != null && !Tattoos.All(t => t?.Id != null && Regex.IsMatch(t.Id, @"\A[0-9a-f]{16}\z"))) throw new InvalidDataException("A tattoo’s ID is damaged.");
     }
 }
 
@@ -73,7 +74,7 @@ public static partial class MenyooOutfit
 
         if (HairNode(text) is { } hair) { face.Style = Clothing(hair, 2); face.StyleTexture = Clothing(hair, 3); }
 
-        face.Tattoos = [.. TattooNodes(text)];
+        face.Tattoos = [.. TattooNodes(text).Select(n => n.Tattoo)];
 
         int i = 0;
         foreach (var value in FeatureNodes(block).Take(20)) face.Features[i++] = Number(value.Groups[2].Value);
@@ -86,7 +87,7 @@ public static partial class MenyooOutfit
         return face;
     }
 
-    /// <summary>Returns the outfit text with only its face block replaced, plus the hair number and the model when those changed.</summary>
+    /// <summary>Returns the outfit text with only its face block replaced, plus the hair number, the tattoos and the model when those changed.</summary>
     public static string Replace(string text, Face face)
     {
         face.Validate();
@@ -110,7 +111,7 @@ public static partial class MenyooOutfit
             if (start < 0) throw new InvalidDataException("This file has no ped section to put a face in.");
             block = "\t" + Build(face, "\t\t", newline, null, null) + newline + "\t";
         }
-        var result = text[..start] + block + text[end..];
+        var result = SetTattoos(text[..start] + block + text[end..], face);
         return IsMale(text) == face.Male && ModelTag().IsMatch(text) ? result : SetModel(result, face.Male);
     }
 
@@ -119,12 +120,12 @@ public static partial class MenyooOutfit
     {
         face.Validate();
         var hash = face.Male ? MaleHash : FemaleHash;
-        return string.Join("\n",
+        return SetTattoos(string.Join("\n",
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>", "<OutfitPedData>",
             "\t<ClearDecalOverlays>true</ClearDecalOverlays>", $"\t<ModelHash>{hash}</ModelHash>", "\t<Type>1</Type>", "\t<Dynamic>true</Dynamic>",
             $"\t<HashName>{hash}</HashName>", "\t<PedProperties>" + (face.Style is { } style ? "\n\t\t" + HairOnly(style, face.StyleTexture) : ""), "\t\t" + Build(face, "\t\t", "\n", null, null), "\t</PedProperties>",
             "\t<OpacityLevel>255</OpacityLevel>", "\t<IsVisible>true</IsVisible>", "\t<Attachment isAttached=\"false\" />",
-            "\t<SpoonerAttachments SetAttachmentsPersistentAndAddToSpoonerDatabase=\"false\" StartTaskSequencesOnLoad=\"true\" />", "</OutfitPedData>", "");
+            "\t<SpoonerAttachments SetAttachmentsPersistentAndAddToSpoonerDatabase=\"false\" StartTaskSequencesOnLoad=\"true\" />", "</OutfitPedData>", ""), face);
     }
 
     /// <summary>Saves into an existing outfit. The first save keeps the original next to it as .bak.</summary>
@@ -162,16 +163,64 @@ public static partial class MenyooOutfit
         return m.Success ? m : null;
     }
 
-    static IEnumerable<OutfitTattoo> TattooNodes(string text)
+    // Menyoo only looks for the tattoo list inside PedProperties. Some old files also have an empty one after it, which nothing reads.
+    static (int Start, int End) TattooBlock(string text)
     {
-        const string close = "</TattooLogoDecals>";
-        int limit = MainPedEnd(text), start = text.IndexOf("<TattooLogoDecals", 0, limit, StringComparison.Ordinal), end = start < 0 ? -1 : text.IndexOf(close, start, limit - start, StringComparison.Ordinal);
-        if (end < 0) yield break;
+        const string open = "<TattooLogoDecals", close = "</TattooLogoDecals>";
+        int limit = text.IndexOf("</PedProperties>", 0, MainPedEnd(text), StringComparison.Ordinal), start = limit < 0 ? -1 : text.IndexOf(open, 0, limit, StringComparison.Ordinal), tag = start < 0 ? -1 : text.IndexOf('>', start, limit - start);
+        if (tag < 0) return (-1, -1);
+        if (text[tag - 1] == '/') return (start, tag + 1);
+        int end = text.IndexOf(close, tag, limit - tag, StringComparison.Ordinal);
+        return end < 0 ? (-1, -1) : (start, end + close.Length);
+    }
+
+    /// <summary>The tattoos in the list and where each one is in the text. Menyoo ignores their tags: older versions wrote &lt;:anonymous&gt;, newer ones write &lt;Decal&gt;.</summary>
+    static List<(int Start, int End, OutfitTattoo Tattoo)> TattooNodes(string text)
+    {
+        var found = new List<(int, int, OutfitTattoo)>(); var (start, end) = TattooBlock(text);
+        if (start < 0) return found;
         foreach (Match m in TattooTag().Matches(text[start..end]))
         {
             string Attr(string name) => Regex.Match(m.Value, $"\\b{name}=\"([^\"]*)\"").Groups[1].Value;
-            if (Hash(Attr("collection")) is { } list && Hash(Attr("value")) is { } name) yield return new(PackLibrary.TattooId(list, name), System.Net.WebUtility.HtmlDecode(Attr("name")));
+            if (Hash(Attr("collection")) is { } list && Hash(Attr("value")) is { } name) found.Add((start + m.Index, start + m.Index + m.Length, new(PackLibrary.TattooId(list, name), System.Net.WebUtility.HtmlDecode(Attr("name")))));
         }
+        return found;
+    }
+
+    /// <summary>Makes the outfit's list the face's. Tattoos that stay keep their text exactly; new ones go at the end, where Menyoo puts them.</summary>
+    static string SetTattoos(string text, Face face)
+    {
+        if (face.Tattoos is not { } wanted) return text;
+        var nodes = TattooNodes(text); int kept = 0; var gone = new List<(int Start, int End)>();
+        foreach (var (from, to, tattoo) in nodes) if (kept < wanted.Length && wanted[kept].Id == tattoo.Id) kept++; else gone.Add((from, to));
+        if (gone.Count == 0 && kept == wanted.Length) return text;
+
+        gone.Reverse();
+        foreach (var (from, to) in gone)
+        {
+            int line = from; while (line > 0 && text[line - 1] is ' ' or '\t') line--;   // with its indent and line break, if it has the line to itself
+            bool own = line > 0 && text[line - 1] == '\n' && text[to] is '\r' or '\n';
+            if (own) line -= line > 1 && text[line - 2] == '\r' ? 2 : 1;
+            text = text.Remove(own ? line : from, to - (own ? line : from));
+        }
+
+        if (kept < wanted.Length) return AddTattoos(text, wanted[kept..]);
+        var (start, end) = TattooBlock(text);
+        return Regex.IsMatch(text[start..end], @"\A<\w+[^>]*>\s*</\w+>\z") ? string.Concat(text.AsSpan(0, start), "<TattooLogoDecals />", text.AsSpan(end)) : text;
+    }
+
+    static string AddTattoos(string text, IEnumerable<OutfitTattoo> tattoos)
+    {
+        const string empty = "<TattooLogoDecals />", close = "</TattooLogoDecals>"; var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        // A line break and the indent of the tag that starts here, or nothing when the tag isn't on a line of its own.
+        string LineBefore(int at) { int line = text.LastIndexOf('\n', at) + 1; return line > 0 && string.IsNullOrWhiteSpace(text[line..at]) ? newline + text[line..at] : ""; }
+
+        // A new list goes after the face, as in Menyoo's own files.
+        if (TattooBlock(text).Start < 0 && FindBlock(text) is { Start: >= 0 } face) text = text.Insert(face.End, LineBefore(face.Start) + empty);
+        var (start, end) = TattooBlock(text); if (start < 0) throw new InvalidDataException("This file has no ped section to put tattoos in.");
+        var block = text[start..end]; string line = LineBefore(start), inside = block.EndsWith(close) ? block[(block.IndexOf('>') + 1)..^close.Length].TrimEnd() : "";
+        var tags = tattoos.Select(t => (line.Length > 0 ? line + "\t" : "") + $"<Decal collection=\"0x{t.Id[..8]}\" value=\"0x{t.Id[8..]}\"" + (string.IsNullOrEmpty(t.Name) ? "" : $" name=\"{System.Security.SecurityElement.Escape(t.Name)}\"") + " />");
+        return string.Concat(text.AsSpan(0, start), "<TattooLogoDecals>" + inside + string.Concat(tags) + line + close, text.AsSpan(end));
     }
 
     /// <summary>Menyoo writes hashes as 0x1a2b3c4d. Older files can have plain numbers, also negative ones.</summary>
@@ -271,7 +320,7 @@ public static partial class MenyooOutfit
     [GeneratedRegex(@"<(\w+)>([^<]*)</\w+>")] private static partial Regex FeatureTag();
     [GeneratedRegex(@"<(\w+)\s[^>]*>")] private static partial Regex OverlayTag();
     [GeneratedRegex(@"<(\w+)>\s*(-?\d+)\s*,\s*(-?\d+)\s*</\w+>")] private static partial Regex ClothingTag();
-    [GeneratedRegex(@"<Decal\s[^>]*>")] private static partial Regex TattooTag();
+    [GeneratedRegex(@"<(:?\w+)\s[^>]*>(?:\s*</\1>)?")] private static partial Regex TattooTag();
     [GeneratedRegex(@"(<ModelHash>)([^<]*)(</ModelHash>)")] private static partial Regex ModelTag();
     [GeneratedRegex(@"(<HashName>)([^<]*)(</HashName>)")] private static partial Regex NameTag();
 }

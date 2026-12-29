@@ -8,7 +8,7 @@ A Windows app for making GTA V multiplayer faces outside the game, with a live 3
 - All 20 face sliders and all 13 overlays, with colours and opacity
 - Hairstyles with colour and highlights: the game's own and those from your hair packs
 - Makeup, lipstick, blush, eyebrows and beards from your mods, under the numbers your game gives them
-- Tattoos, hair fades and baby hairs on the head, as the outfit has them
+- Hair fades, baby hairs and head tattoos from the game and your packs
 - Eye colours
 - Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
 - **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
@@ -18,7 +18,7 @@ The app reads the faces, textures and names from your own copy of GTA V (Legacy)
 
 ## Saving
 
-**Save** replaces only the face and the hairstyle in the outfit you opened; the clothes stay as they are. The first time, the original is kept next to it as `.xml.bak`. **Save as new** makes a copy of the open outfit with the new face, or an outfit with only a face if none is open.
+**Save** replaces only the face, the hairstyle and the head tattoos in the outfit you opened; the clothes and body tattoos stay as they are. The first time, the original is kept next to it as `.xml.bak`. **Save as new** makes a copy of the open outfit with the new face, or an outfit with only a face if none is open.
 
 ## Add-on heads
 
@@ -49,7 +49,15 @@ The game numbers these by a list called `facial_overlays.meta`, and mods often r
 
 ## Tattoos and hair fades
 
-The game saves hair fades and baby hairs as tattoos, and so does Menyoo. The app shows the ones an outfit puts on the head, the game's own and those from your packs, and lists them under **Hair and eyes**. Fades made to be coloured follow the hair colours. The app can't add or remove tattoos, and saving leaves the outfit's list as it is.
+The game saves hair fades and baby hairs as tattoos, and so does Menyoo. **Hair and eyes** has pictures of all the ones for the head, the game's own and those from your packs.
+
+- A face can wear several. Pick one to put it on, and pick it again or press **Remove** to take it off. New ones go on top.
+- **Hide hair** under the preview shows what is under the hair. It changes nothing in the outfit.
+- Fades made to be coloured follow the hair colours.
+- The names come from Menyoo's own list when it has one.
+- Mods don't always say whether something is a fade, so ones that cover the whole head can be in both lists.
+- **Also show the men's** (or women's) adds the ones made for the other character. Some saved outfits wear them, but how the game shows them has not been checked.
+- Tattoos on the body are kept when saving. The app doesn't show them and can't change them.
 
 ## Known limits
 

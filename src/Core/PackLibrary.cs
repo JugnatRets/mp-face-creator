@@ -17,7 +17,7 @@ public sealed record PackFile(string Archive, long Offset, int Size, uint System
 public sealed partial class PackLibrary
 {
     /// <summary>Raise when the index layout or the rules for numbers and load order change.</summary>
-    const int IndexVersion = 3;
+    const int IndexVersion = 4;
 
     sealed class Index
     {
@@ -148,7 +148,7 @@ public sealed partial class PackLibrary
         // When packs share a texture's name, the one loaded last is used.
         var textures = new Dictionary<string, (PackFile File, string Pack)>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in ordered) foreach (var (name, f) in p.Faces) textures[name] = (f, p.Name);
-        return new Index { Male = Number(ordered, 'm'), Female = Number(ordered, 'f'), Unreadable = [.. packs.Where(p => p.Bad).Select(p => p.Name)], Makeup = overlays == null ? null : BuildMakeup(overlays, textures, Path.Combine(gameDir, "mods")), Tattoos = BuildTattoos(ordered, textures) };
+        return new Index { Male = Number(ordered, 'm'), Female = Number(ordered, 'f'), Unreadable = [.. packs.Where(p => p.Bad).Select(p => p.Name)], Makeup = overlays == null ? null : BuildMakeup(overlays, textures, Path.Combine(gameDir, "mods")), Tattoos = BuildTattoos(ordered, textures, TattooNames(gameDir)) };
     }
 
     /// <summary>The packs in dlclist.xml. "platform:" means the pack is inside x64w.rpf.</summary>
@@ -163,12 +163,15 @@ public sealed partial class PackLibrary
     static PackFile? Locate(RpfFileEntry e) => e is RpfResourceFileEntry { FileSize: > 16 } r
         ? new PackFile(r.File.GetPhysicalFilePath(), r.File.StartPos + r.FileOffset * 512L, (int)r.FileSize, r.SystemFlags, r.GraphicsFlags) : null;
 
-    /// <summary>Changes when any archive that can hold hair, makeup or tattoos, the load order or the app's cache changes.</summary>
+    /// <summary>Menyoo's list of tattoos, which has readable names for many of them.</summary>
+    static string TattooNames(string gameDir) => Path.Combine(gameDir, "menyooStuff", "PedDecalOverlays.xml");
+
+    /// <summary>Changes when any archive that can hold hair, makeup or tattoos, the load order, Menyoo's tattoo names or the app's cache changes.</summary>
     static string StampOf(string gameDir)
     {
         var folders = new[] { HeadPacks.ModsFolder(gameDir), Path.Combine(gameDir, "update", "x64", "dlcpacks") }.Where(Directory.Exists).SelectMany(Directory.GetDirectories).SelectMany(HeadPacks.Archives);
         var main = new[] { "x64v.rpf", "x64w.rpf", "common.rpf", @"update\update.rpf" }.SelectMany(f => new[] { Path.Combine(gameDir, "mods", f), Path.Combine(gameDir, f) }).Where(File.Exists);
-        var all = string.Join("|", folders.Concat(main).Select(f => new FileInfo(f)).Select(f => $"{Path.GetRelativePath(gameDir, f.FullName).ToLowerInvariant()}:{f.Length:x}:{f.LastWriteTimeUtc.Ticks:x}").Order(StringComparer.Ordinal));
+        var all = string.Join("|", folders.Concat(main).Concat(new[] { TattooNames(gameDir) }.Where(File.Exists)).Select(f => new FileInfo(f)).Select(f => $"{Path.GetRelativePath(gameDir, f.FullName).ToLowerInvariant()}:{f.Length:x}:{f.LastWriteTimeUtc.Ticks:x}").Order(StringComparer.Ordinal));
         return $"v{IndexVersion}.{GameExtractor.CacheVersion}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(gameDir.ToLowerInvariant() + all)))}";
     }
 }
