@@ -1,5 +1,6 @@
 import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
 import { Hair } from './hair.js';
+import { setupReference } from './reference.js';
 import { release, Renderer } from './renderer.js';
 import { aim, takeOff, Tattoos, wear } from './tattoos.js';
 
@@ -595,7 +596,7 @@ async function start() {
   manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Hair(NO_HAIR); mesh.tattoos = new Tattoos();
   renderer = new Renderer($('view'), manifest, mesh); renderer.onHair = text => { if (text) toast(text, true); };
   palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
-  setupStage(); setupSettings();
+  setupStage(); setupReference(toast); setupSettings();
   $('undo').onclick = () => step('undo', 'redo'); $('redo').onclick = () => step('redo', 'undo'); $('save').onclick = save; $('save-new').onclick = saveNew; $('open').onclick = openList;
   $('ask-cancel').onclick = () => $('ask').close();
   $('new').onclick = async () => { if (await mayDiscard()) load(newFace(state.face.male), null); };

@@ -32,9 +32,26 @@
     </div>
   </header>
   <main>
+    <section id="reference" aria-label="Reference picture" hidden>
+      <div id="reference-view" tabindex="0" aria-label="Reference picture. Arrow keys move it, plus and minus zoom, 0 shows all of it.">
+        <div id="reference-empty">
+          <p>Drop a picture here, or copy one and press Ctrl+V.</p>
+          <button type="button" id="reference-choose">Choose a picture</button>
+        </div>
+        <img id="reference-picture" alt="Your reference picture" draggable="false" hidden>
+      </div>
+      <div id="reference-bar" hidden>
+        <button type="button" id="reference-fit" title="Show the whole picture (double-click it)">Fit</button>
+        <button type="button" id="reference-flip" aria-pressed="false" title="Mirror the picture, for example a selfie">Flip</button>
+        <span class="gap"></span>
+        <button type="button" id="reference-change">Change</button><button type="button" id="reference-remove">Remove</button>
+      </div>
+      <input id="reference-file" type="file" accept="image/*" hidden>
+    </section>
+    <div id="reference-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the reference picture" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" title="Drag to resize, double-click for equal halves" hidden></div>
     <section class="stage" aria-label="Preview">
       <canvas id="view" tabindex="0" aria-label="3D face preview. Arrow keys turn it, plus and minus zoom."></canvas>
-      <div class="stage-top"><div class="segmented" id="gender" role="group" aria-label="Character"></div><p id="stage-note"></p></div>
+      <div class="stage-top"><div class="segmented" id="gender" role="group" aria-label="Character"></div><p id="stage-note"></p><button id="reference-toggle" aria-pressed="false" title="Show a picture next to the face. You can also drop one anywhere in the window.">Reference</button></div>
       <div class="stage-bottom">
         <div class="segmented" id="camera" role="group" aria-label="Camera"></div>
         <button id="compare" title="Hold to see the face as it was opened or last saved">Hold to compare</button>
@@ -76,6 +93,7 @@
   </div>
 </dialog>
 <dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" type="text" autocomplete="off" spellcheck="false"><div class="row end"><button type="button" id="ask-cancel">Cancel</button><button class="primary" id="ask-ok" value="ok"></button></div></form></dialog>
+<div id="drop-hint" aria-hidden="true"><p>Drop to use as the reference picture</p></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body>

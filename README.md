@@ -12,9 +12,18 @@ A Windows app for making GTA V multiplayer faces outside the game, with a live 3
 - Eye colours
 - Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
 - **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
+- A reference picture next to the preview, to look at while you work
 - Random faces, undo, and a compare button
 
 The app reads the faces, textures and names from your own copy of GTA V (Legacy) the first time it starts, and keeps a copy of about 170 MB in `%LOCALAPPDATA%\MpFaceCreator`. It never changes the game's own files. No game files are in this repository.
+
+## Reference picture
+
+Drop a picture anywhere in the window, press Ctrl+V after copying one, or press **Reference** and choose a file. It opens to the left of the preview.
+
+- Scroll to zoom, drag to move, and double-click or press **Fit** to see all of it. **Flip** mirrors it.
+- Drag the line between the two to give either one more room. **Reference** hides the picture and brings it back.
+- The picture is only shown. It isn't uploaded, copied or saved with the face, and it's gone when you close the app.
 
 ## Saving
 
