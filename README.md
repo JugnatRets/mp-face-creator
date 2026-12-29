@@ -21,7 +21,7 @@ The app reads the faces, textures and names from your own copy of GTA V (Legacy)
 - The preview has not been compared with the game side by side yet. The order overlays are drawn in is an assumption.
 - Hair, body overlays and the body are not shown.
 - Add-on heads (IDs above 45) are kept when saving, but the preview shows another head instead.
-- Menyoo lets the chin dimple and neck sliders go below zero. What the game does then is not confirmed.
+- Menyoo lets the chin dimple and neck sliders go below zero. The game ignores the chin dimple there (measured on a screenshot), and the preview does the same. The neck is treated the same way but has not been checked.
 - Menyoo also saves a colour for makeup. The preview ignores it.
 - GTA V Enhanced is not supported.
 

@@ -52,6 +52,7 @@ Code: `PedComponentChanger.cpp:1303-1955` (menus), `FileManagement.cpp:176-223` 
 ```
 P = lerp(lerp(head[father], head[mother], shapeMix), head[ancestor], thirdMix)
 P += |slider| * morph        (negative = first name of the pair, positive = second)
+Sliders 18 and 19 have one morph each: P += max(0, slider) * morph
 ```
 
 Morph order, from the name table in `GTA5.exe`:
@@ -86,12 +87,16 @@ Then each overlay, by texture kind:
 The shader also holds formulas for normal, specular and sharpening passes. The test renderer does not use them yet.
 
 ## 4. Not proven yet
-- No side-by-side with the game. The renders look right, but nothing has been measured against an in-game screenshot.
-- Negative values on sliders 18 and 19. The test uses the absolute value. 269 and 297 of the 544 saved faces have negative values there, so this matters.
+- Negative values on slider 19 (neck). Treated as zero, like slider 18, but not checked. 297 of the 544 saved faces have one.
+- Skin colour. The only in-game screenshot so far uses strong sunlight and graphics mods, so absolute colours can't be compared.
 - The order overlays are stacked in, and which formula the engine picks per category. The formulas are exact; the matching was inferred from the textures.
 - The exact rectangle where the eye texture is pasted. Fitted at x 401, y 404.5, 98.5 px square on the 512 px skin (`fit_eye.py`), good to 1-2 px.
 
-One in-game session with fixed camera and known values would settle all four.
+## Checked against the game
+One saved male face, front view, 1920 x 1080 screenshot. The camera was solved from 17 matching points on the face (average miss 1.3 px on a face 193 px wide).
+- **Shape:** eyes, nose, mouth and ears line up within 3 px.
+- **Slider 18 at -0.99:** the chin outline matches a dimple of zero (0.25 px average difference). The absolute value is off by 1.24 px and a reversed morph by 0.94 px. 269 of the 544 saved faces have a negative value here.
+- **Hair colour blending:** brow and beard contrast fits blending on the stored colour values. Blending in linear light fits worse next to the lips and eyes.
 
 ## 5. Saved Menyoo faces
 All 544 outfit files with face data parse. 39 use head IDs above 45 (up to 81), which come from add-on head packs in `mods`. The stock-parents version cannot show those correctly.

@@ -23,8 +23,8 @@ export const SLIDERS = [
   { name: 'Chin height', neg: 'Up', pos: 'Down', group: 'Chin and neck' },
   { name: 'Chin depth', neg: 'In', pos: 'Out', group: 'Chin and neck' },
   { name: 'Chin width', neg: 'Pointed', pos: 'Square', group: 'Chin and neck' },
-  { name: 'Chin dimple', neg: '', pos: 'Deep', group: 'Chin and neck', single: true },
-  { name: 'Neck', neg: '', pos: 'Thick', group: 'Chin and neck', single: true },
+  { name: 'Chin dimple', neg: '', pos: 'Deep', group: 'Chin and neck', single: true, note: 'Below zero does nothing in the game.' },
+  { name: 'Neck', neg: '', pos: 'Thick', group: 'Chin and neck', single: true, note: 'The preview ignores values below zero. The game does that for the chin dimple, but the neck hasn’t been checked.' },
 ];
 
 /** GTA Online's creator pairs sliders on 2D pads. [title, left-right slider, up-down slider or null] */
@@ -76,9 +76,9 @@ export function loadMesh(buffer, info) {
   return mesh;
 }
 
-/** Which morph a slider value uses, and how strongly. */
+/** Which morph a slider value uses, and how strongly. The last two sliders have one shape each, and the game ignores them below zero. */
 export function morphFor(slider, value) {
-  return { morph: slider < 18 ? slider * 2 + (value > 0 ? 1 : 0) : 18 + slider, weight: Math.abs(value) };
+  return slider < 18 ? { morph: slider * 2 + (value > 0 ? 1 : 0), weight: Math.abs(value) } : { morph: 18 + slider, weight: Math.max(0, value) };
 }
 
 export function buildShape(mesh, face) {
@@ -93,8 +93,8 @@ export function buildShape(mesh, face) {
   if (face.features.some(v => v)) {
     const before = surfaceNormals(mesh, positions);
     face.features.forEach((value, slider) => {
-      if (!value) return;
       const { morph, weight } = morphFor(slider, value), d = mesh.morphs[morph];
+      if (!weight) return;
       for (let i = 0; i < size; i++) positions[i] += d[i] * weight;
     });
     // Slider shapes carry no normals, so turn the stored ones by as much as the surface itself turned.

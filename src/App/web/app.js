@@ -182,8 +182,7 @@ function featuresPanel() {
   if (state.mode === 'online') return [h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Features'), h('span', { class: 'row' }, shuffle(SLIDERS.keys().filter(i => i < 19).toArray()), clear([...SLIDERS.keys()]))),
     h('div', { class: 'pads' }, PADS.filter(p => p[2] != null).map(pad)), PADS.filter(p => p[2] == null).map(p => one(p[1])))];
   const groups = [...new Set(SLIDERS.map(s => s.group))];
-  return [...groups.map(g => { const list = SLIDERS.map((s, i) => i).filter(i => SLIDERS[i].group === g); return h('section', { class: 'group' }, h('header', {}, h('h3', {}, g), h('span', { class: 'row' }, shuffle(list), clear(list))), list.map(one)); }),
-    h('p', { class: 'note' }, 'Chin dimple and neck have one shape each. Menyoo also lets them go below zero; the preview treats that like the same amount above zero, which hasn’t been checked in the game yet.')];
+  return [...groups.map(g => { const list = SLIDERS.map((s, i) => i).filter(i => SLIDERS[i].group === g); return h('section', { class: 'group' }, h('header', {}, h('h3', {}, g), h('span', { class: 'row' }, shuffle(list), clear(list))), list.map(one)); })];
 }
 
 function hairPanel() {

@@ -24,8 +24,9 @@ const PASSES = {
   // psReorientedNormalBlend
   normal: pass(`void main(){ vec3 u = mix(vec3(0.,0.,1.), texture(b,uv).rgb*vec3(-2.,-2.,2.)+vec3(1.,1.,-1.), p.x);
     vec3 t = vec3(texture(a,uv).xy*2.-1., 2.); vec3 r = t*dot(t,u)/t.z - u; o = vec4(normalize(r)*.5+.5, 1.); }`),
-  // psSpecBlend, faded by opacity
-  spec: pass(`void main(){ vec3 s = texture(a,uv).rgb, t = texture(b,uv).rgb; o = vec4(dot(t,t) > 0. ? mix(s, vec3(t.xy, s.z), p.x) : s, 1.); }`),
+  // psSpecBlend, faded by opacity and by how solid the overlay is. A plain on/off test shows the blocky edge of the compressed texture.
+  spec: pass(`void main(){ vec3 s = texture(a,uv).rgb, t = texture(b,uv).rgb; float w = dot(t,t) > 0. ? p.x*smoothstep(0., .3, texture(c,uv).a) : 0.;
+    o = vec4(mix(s, vec3(t.xy, s.z), w), 1.); }`),
 };
 
 const HEAD_VS = `#version 300 es
@@ -193,7 +194,7 @@ export class Renderer {
       const colour = v => Math.min(63, Math.max(0, v)), palette = OVERLAYS[k].tint === 'makeup' ? t.makeup_tint : t.hair_tint;
       this.run(this.skin, item.kind, [this.skin.front.texture, t[item.name], palette], [value.opacity, colour(value.colour), colour(value.colour2), 0]);
       if (item.normal) this.run(this.bump, 'normal', [this.bump.front.texture, t[item.name + '_n']], [value.opacity, 0, 0, 0]);
-      if (item.spec) this.run(this.spec, 'spec', [this.spec.front.texture, t[item.name + '_s']], [value.opacity, 0, 0, 0]);
+      if (item.spec) this.run(this.spec, 'spec', [this.spec.front.texture, t[item.name + '_s'], t[item.name]], [value.opacity, 0, 0, 0]);
     }
     if (face.eye >= 0 && face.eye < 32) this.run(this.skin, 'eye', [this.skin.front.texture, t.eyes], EYE_RECT, [face.eye % 8, face.eye >> 3, 0, 0]);
     for (const target of [this.skin, this.bump, this.spec]) {
