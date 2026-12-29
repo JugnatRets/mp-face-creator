@@ -67,7 +67,8 @@ try
     Check("unknown requests are 404", await Status("GET", "/api/nope") == 404);
     Check("the head pack list opens before anything is read", await Status("GET", "/api/heads") == 200);
     Check("head packs can't be read before the game files", await Status("POST", "/api/heads/detect", "{}") is >= 400 and < 500 && await Status("POST", "/api/heads/set", "{\"enabled\":true}") is >= 400 and < 500);
-    Check("the hair list opens before anything is read", await Status("GET", "/api/hair") == 200 && await Status("POST", "/api/hair/refresh", "{}") is >= 400 and < 500);
+    Check("the hair and makeup lists open before anything is read", await Status("GET", "/api/packs") == 200 && await Status("POST", "/api/packs/refresh", "{}") is >= 400 and < 500 && await Status("POST", "/api/packs/makeup", "{\"on\":false}") is >= 400 and < 500);
+    Check("makeup that isn't there is 404", await Status("GET", "/makeup/00000000/nothing.dds") == 404 && await Status("GET", "/makeup/00000000/..%2f..%2fsettings.json") == 404 && await Status("GET", "/makeup/nothing.dds") == 404);
     Check("hair that isn't there is 404", await Status("GET", "/hair/m/3/0") == 404 && await Status("GET", "/hair/m/..%2f..%2fsettings.json") == 404 && await Status("GET", "/hair/x/1/0") == 404 && await Status("GET", "/hair/f/99999/999?max=99999") == 404);
     Check("files outside the head cache are not served", await Status("GET", "/heads/..%2fsettings.json") == 404 && await Status("GET", "/heads/..%5c..%5ca.xml") == 404);
 }
@@ -132,27 +133,43 @@ if (args.Length > 2)
     finally { Directory.Delete(temp, true); }
 }
 
+// Makeup lists: the position counts, whatever the entry's tag is called and whichever categories are missing.
+var overlayList = PackLibrary.ParseOverlayList("<?xml version=\"1.0\"?>\n<X><eyebrow><Item> MP_Brow_0 </Item><item>brow_1</item><Item>brow_2</Item></eyebrow><blemishes><Item>spots</Item></blemishes></X>");
+Check("a makeup list keeps its order", overlayList is { Length: 13 } && overlayList[2].SequenceEqual(["mp_brow_0", "brow_1", "brow_2"]) && overlayList[0].SequenceEqual(["spots"]) && overlayList[4].Length == 0);
+Check("a broken makeup list is refused", PackLibrary.ParseOverlayList("<X><eyebrow>") == null);
+Check("makeup without a name gets a readable one", PackLibrary.TitleOf("ng_jane_faov_makeup_027") == "Jane makeup 27" && PackLibrary.TitleOf("mp_fm_faov_blush_000") == "Blush 0" && PackLibrary.TitleOf("mp_fm") == "mp_fm");
+
 if (args.Length > 2)
 {
-    // The real hair list: the game folder is only read.
+    // The real hair and makeup lists: the game folder is only read.
     var temp = Directory.CreateTempSubdirectory("mpface-hair").FullName;
     try
     {
         var options = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
-        System.Text.Json.JsonElement View(HairLibrary l) { while (true) { var v = System.Text.Json.JsonSerializer.SerializeToElement(l.View(), options); if (!v.GetProperty("busy").GetBoolean()) return v; Thread.Sleep(50); } }
-        var library = new HairLibrary(temp); Check("no hair before the list is made", library.Read(true, 1, 0, 64) == null); library.Refresh(args[1]); var view = View(library);
+        System.Text.Json.JsonElement View(PackLibrary l) { while (true) { var v = System.Text.Json.JsonSerializer.SerializeToElement(l.View(), options); if (!v.GetProperty("busy").GetBoolean()) return v; Thread.Sleep(50); } }
+        var library = new PackLibrary(temp, args[2]); Check("no hair before the list is made", library.ReadHair(true, 1, 0, 64) == null); library.Refresh(args[1]); var view = View(library);
         Check("the hair list is made without an error", view.GetProperty("ready").GetBoolean() && view.GetProperty("error").ValueKind == System.Text.Json.JsonValueKind.Null);
         foreach (var sex in new[] { "male", "female" })
         {
             var sets = view.GetProperty(sex).EnumerateArray().ToList(); int next = 0; bool joined = sets.All(s => { bool ok = s.GetProperty("start").GetInt32() == next; next += s.GetProperty("styles").GetArrayLength(); return ok; });
             Console.WriteLine($"{sex} hair: {next} numbers in {sets.Count} sets");
             Check($"{sex} hair numbers follow on without gaps", joined && next > 16 && sets[0].GetProperty("stock").GetBoolean() && sets[0].GetProperty("styles").GetArrayLength() == 16);
-            Check($"{sex} hair past the end isn't there", library.Read(sex == "male", next, 0, 64) == null && library.Read(sex == "male", -1, 0, 64) == null);
-            var block = library.Read(sex == "male", 2, 0, 256)!; int length = BitConverter.ToInt32(block, 0); var header = System.Text.Json.JsonDocument.Parse(block.AsMemory(4, length)).RootElement; int start = (length + 7) / 4 * 4; bool inside = true;
+            Check($"{sex} hair past the end isn't there", library.ReadHair(sex == "male", next, 0, 64) == null && library.ReadHair(sex == "male", -1, 0, 64) == null);
+            var block = library.ReadHair(sex == "male", 2, 0, 256)!; int length = BitConverter.ToInt32(block, 0); var header = System.Text.Json.JsonDocument.Parse(block.AsMemory(4, length)).RootElement; int start = (length + 7) / 4 * 4; bool inside = true;
             foreach (var p in header.GetProperty("parts").EnumerateArray()) { int count = p.GetProperty("vertices").GetInt32(), order = start + p.GetProperty("order").GetInt32(); for (int i = 0; i < p.GetProperty("indices").GetInt32(); i++) inside &= BitConverter.ToUInt16(block, order + i * 2) < count; }
             Check($"{sex} hair 2 is a sound, colourable mesh", inside && header.GetProperty("parts").GetArrayLength() > 0 && header.GetProperty("textures")[0].GetProperty("mask").GetBoolean());
         }
-        var again = new HairLibrary(temp); Check("the hair list is there at once next time", System.Text.Json.JsonSerializer.SerializeToElement(again.View(), options) is var v2 && v2.GetProperty("ready").GetBoolean() && v2.GetProperty("stamp").GetString() == view.GetProperty("stamp").GetString());
+        var makeup = view.GetProperty("makeup"); var lists = makeup.GetProperty("lists").EnumerateArray().Select(l => l.EnumerateArray().ToList()).ToList(); string Name(System.Text.Json.JsonElement i) => i.GetProperty("name").GetString()!;
+        Console.WriteLine($"makeup lists: {string.Join(", ", lists.Select(l => l.Count))}; {lists.SelectMany(l => l).Count(i => Name(i).StartsWith("makeup/"))} read from packs");
+        Check("all makeup lists are there", lists.Count == 13 && lists.All(l => l.Count > 0) && makeup.GetProperty("on").GetBoolean());
+        int broken = 0, cached = 0;
+        foreach (var i in lists.SelectMany(l => l).Where(i => i.GetProperty("kind").ValueKind == System.Text.Json.JsonValueKind.String).DistinctBy(Name))
+            foreach (var map in new[] { "", "_n", "_s" }.Where(m => m == "" || i.GetProperty(m == "_n" ? "normal" : "spec").GetBoolean()))
+                if (!Name(i).StartsWith("makeup/")) { if (File.Exists(Path.Combine(args[2], "tex", Name(i) + map + ".dds"))) cached++; else { broken++; Console.WriteLine("  not in the cache: " + Name(i) + map); } }
+                else if (library.ReadOverlay(Name(i).Split('/')[^1] + map) is not { Length: > 128 } dds || BitConverter.ToUInt32(dds, 0) != 0x20534444) { broken++; Console.WriteLine("  unreadable: " + Name(i) + map); }
+        Check("every texture in the makeup lists can be read", broken == 0 && cached > 0);
+        library.SetMakeup(false); Check("the makeup switch is remembered", !View(new PackLibrary(temp, args[2])).GetProperty("makeup").GetProperty("on").GetBoolean());
+        var again = new PackLibrary(temp, args[2]); Check("the hair list is there at once next time", System.Text.Json.JsonSerializer.SerializeToElement(again.View(), options) is var v2 && v2.GetProperty("ready").GetBoolean() && v2.GetProperty("stamp").GetString() == view.GetProperty("stamp").GetString());
     }
     finally { Directory.Delete(temp, true); }
 }

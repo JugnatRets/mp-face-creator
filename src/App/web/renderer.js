@@ -148,9 +148,9 @@ export class Renderer {
   }
 
   async load(name) {
-    const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : `/cache/tex/${name}.dds`);
+    const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : name.startsWith('makeup/') ? `/${name}.dds` : `/cache/tex/${name}.dds`);
     if (!reply.ok && pack && name.includes('_normal.dds')) return this.texture('normal_00');   // some add-on heads have no surface detail of their own
-    if (!reply.ok) throw new Error(`Missing texture ${name}`);
+    if (!reply.ok) throw new Error((await reply.json().catch(() => null))?.error ?? `Missing texture ${name}`);
     return this.upload(await reply.arrayBuffer(), name.endsWith('_tint'));
   }
 
@@ -247,6 +247,12 @@ export class Renderer {
   setShape(face) {
     const gl = this.gl, shape = buildShape(this.mesh, face);
     [shape.positions, shape.normals].forEach((data, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); });
+  }
+
+  /** Call after the overlay lists changed: the same number may now be another texture. */
+  relist() {
+    for (const [name, texture] of this.textures) if (name.startsWith('makeup/')) { this.textures.delete(name); texture.then(t => this.gl.deleteTexture(t.texture), () => {}); }
+    this.skinKey = null;
   }
 
   /** Overlays to draw, in order, with the manifest entry for each. */

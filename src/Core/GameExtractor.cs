@@ -34,7 +34,7 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
     /// Overlay categories in native index order: name in facial_overlays.meta, prefix of its labels in the game's text table,
     /// and how the skinblend shader mixes it in. "mask" is tinted from a palette, "grey" uses the overlay blend, "colour" is drawn as is.
     /// </summary>
-    static readonly (string Category, string Label, string Kind)[] Overlays =
+    internal static readonly (string Category, string Label, string Kind)[] Overlays =
     [
         ("blemishes", "CC_SKINBLEM_", "grey"), ("facialHair", "CC_BEARD_", "mask"), ("eyebrow", "CC_EYEBRW_", "mask"), ("aging", "CC_SKINAGE_", "grey"),
         ("makeup", "CC_MKUP_", "colour"), ("blusher", "CC_BLUSH_", "mask"), ("damage", "CC_SKINCOM_", "grey"), ("baseDetail", "CC_SUND_", "grey"),
@@ -325,7 +325,7 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
 
     static uint Hash(string label) => JenkHash.GenHash(label.ToLowerInvariant());
 
-    static string Text(byte[] data) => new StreamReader(new MemoryStream(data)).ReadToEnd();
+    internal static string Text(byte[] data) => new StreamReader(new MemoryStream(data)).ReadToEnd();
 
     internal static Texture[] LoadTextures(byte[] ytd)
     {

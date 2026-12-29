@@ -71,6 +71,7 @@ let wasDirty = false;
 function refreshBar() {
   const dirty = state.last !== state.saved, missing = mesh.heads.missing(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
   if (state.mode === 'online' && mesh.hair.find(state.face.style ?? 0, state.face.male)?.set.stock === false) issues.push('add-on hair');
+  if (state.mode === 'online' && manifest.overlays.some((o, k) => o.items[state.face.overlays[k].index]?.added)) issues.push('add-on makeup');
   $('file-name').textContent = state.file?.name ?? 'New face';
   $('file-state').textContent = dirty ? 'Not saved' : state.file ? 'Saved' : '';
   $('undo').disabled = !state.undo.length; $('redo').disabled = !state.redo.length;
@@ -147,8 +148,8 @@ function chips(label, palette, value, set, allowed) {
 
 function overlay(k) {
   const info = OVERLAYS[k], items = manifest.overlays[k].items, full = state.mode === 'full', body = h('div', { class: 'group' });
-  const select = h('select', { 'aria-label': info.name, onchange: () => choose(+select.value) }, h('option', { value: NONE }, 'None'), items.map((item, i) => h('option', { value: i }, full ? `${i}  ${item.title}` : item.title)));
-  if (state.face.overlays[k].index !== NONE && !items[state.face.overlays[k].index]) select.append(h('option', { value: state.face.overlays[k].index }, `${state.face.overlays[k].index}  Not in this game version`));
+  const select = h('select', { 'aria-label': info.name, onchange: () => choose(+select.value) }, h('option', { value: NONE }, 'None'), items.map((item, i) => full || !item.added || i === state.face.overlays[k].index ? h('option', { value: i }, full ? `${i}  ${item.title}` : item.title) : null));
+  if (state.face.overlays[k].index !== NONE && !items[state.face.overlays[k].index]) select.append(h('option', { value: state.face.overlays[k].index }, `${state.face.overlays[k].index}  ${makeup.on && makeup.lists ? 'Not in your game’s list' : 'Not in Rockstar’s list'}`));
   const choose = i => { edit(f => { const o = f.overlays[k]; if (i !== NONE && o.opacity === 0) o.opacity = 1; o.index = i; }); draw(); };
   const turn = d => { const list = [...select.options].map(o => +o.value), at = list.indexOf(state.face.overlays[k].index); choose(list[(at + d + list.length) % list.length]); };
   const draw = () => {
@@ -159,7 +160,7 @@ function overlay(k) {
     const allowed = full ? null : { 5: manifest.gtaOnline.blush, 8: manifest.gtaOnline.lipstick }[k] ?? manifest.gtaOnline.hair;
     body.append(chips('Colour', info.tint, o.colour, (f, v) => { f.overlays[k].colour = v; if (!full) f.overlays[k].colour2 = v; }, allowed));
     if (full) body.append(chips('Second colour, for lighter parts of the texture', info.tint, o.colour2, (f, v) => { f.overlays[k].colour2 = v; }));
-    if (k === 4) body.append(h('p', { class: 'note' }, 'Menyoo saves a colour for makeup too, so you can set it here. The preview shows each style in its own colours.'));
+    if (k === 4) body.append(h('p', { class: 'note' }, 'Menyoo saves a colour for makeup too, so you can set it here. The preview only uses it for styles that are made to be coloured, and shows the rest in their own colours.'));
   };
   draw();
   return h('section', { class: 'group' }, h('h3', {}, info.name), h('div', { class: 'stepper' },
@@ -429,14 +430,31 @@ async function drawHairs() {
   } finally { hairDrawing = false; }
 }
 
-/** Uses the hair list from last time at once, and checks in the background whether the packs changed. */
-async function startHair() {
-  const use = view => { mesh.hair = new Hair(view); show(); refreshBar(); if (state.tab === 4) drawPanel(); };
-  use(await api('hair'));
-  let view = await api('hair/refresh', {});
-  while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('hair'); }
+/** Uses the hair and makeup lists from last time at once, and checks in the background whether the packs changed. */
+async function startPacks() {
+  const use = view => { mesh.hair = new Hair(view); useMakeup(view.makeup); refreshBar(); drawPanel(); };
+  use(await api('packs'));
+  let view = await api('packs/refresh', {});
+  while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('packs'); }
   if (view.stamp !== mesh.hair.view.stamp || view.error || !mesh.hair.view.ready) { hairShots.clear(); use(view); }
   if (view.error) toast(view.error, true);
+}
+
+// ---------- settings: makeup ----------
+
+let makeup = { on: true, packs: [], lists: null }, rockstar;
+/** Puts the lists the game really uses in place of Rockstar's, or the other way round. */
+function useMakeup(view) {
+  makeup = view; rockstar ??= manifest.overlays;
+  // A mod can put its own picture under one of Rockstar's names, so those say which mod it is.
+  const known = new Set(rockstar.flatMap(o => o.items.map(item => item.name))), named = item => !item.pack ? item : known.has(item.name.split('/').at(-1)) ? { ...item, title: `${item.title} (${item.pack})` } : { ...item, added: true };
+  manifest.overlays = view.on && view.lists ? rockstar.map((o, k) => ({ ...o, items: view.lists[k].map(named) })) : rockstar;
+  renderer.relist(); show();
+}
+function drawMakeup() {
+  const { on, packs, lists } = makeup, changed = lists?.some((l, k) => l.length !== rockstar[k].items.length || l.some((item, i) => item.name !== rockstar[k].items[i].name));
+  $('makeup-on').checked = on; $('makeup-on').disabled = !changed;
+  $('makeup-note').textContent = !lists ? 'Your game’s list isn’t read yet.' : packs.length ? `Used by your game: ${listed(packs.map(p => `${p.count} from ${p.name}`))}.` : changed ? 'Your mods change the order of the lists, but add nothing new.' : 'Your mods don’t change any of these.';
 }
 
 // ---------- settings: add-on heads ----------
@@ -499,7 +517,8 @@ function drawHeads(view) {
 }
 
 function setupSettings() {
-  $('settings-open').onclick = attempt(async () => { $('settings').showModal(); drawHeads(await api('heads')); });
+  $('settings-open').onclick = attempt(async () => { $('settings').showModal(); drawMakeup(); drawHeads(await api('heads')); });
+  $('makeup-on').onchange = attempt(async () => { try { useMakeup((await api('packs/makeup', { on: $('makeup-on').checked })).makeup); drawPanel(); } finally { drawMakeup(); } });
   $('heads-on').onchange = e => headsAction('set', { enabled: e.target.checked });
   $('heads-detect').onclick = () => headsAction('detect', {});
   $('heads-add').onclick = async () => {
@@ -545,7 +564,7 @@ async function start() {
   load(newFace(), null); setMode('full');
   // One after the other: both read from the drive the game is on.
   await startHeads().catch(e => toast(e.message, true));
-  await startHair().catch(e => toast(e.message, true));
+  await startPacks().catch(e => toast(e.message, true));
 }
 
 async function setup() {

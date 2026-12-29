@@ -83,10 +83,21 @@ static class HairModel
     /// </summary>
     static bool IsMask(Texture t)
     {
+        var (seen, odd, reds, greens, blues) = Colours(t);
+        if (blues > Math.Max(reds, greens) * 0.9) return false;   // grey, black, blue or teal
+        return odd > seen * 0.012 || greens > Math.Max(reds, blues) * 1.15 || greens > reds * 1.08 && blues < greens * 0.5;
+    }
+
+    /// <summary>A texture that is a mask nearly everywhere. Makeup can be painted green, so for makeup a few such pixels prove nothing.</summary>
+    internal static bool IsPureMask(Texture t) => Colours(t) is var c && c.Odd > c.Seen * 0.9;
+
+    /// <summary>Counts the visible pixels and those only a mask would have, and adds up the colours. Works on a small copy when the texture has one.</summary>
+    static (int Seen, int Odd, double Reds, double Greens, double Blues) Colours(Texture t)
+    {
         int level = 0; if (t.Format is not (TextureFormat.D3DFMT_DXT1 or TextureFormat.D3DFMT_DXT5) || HeadPacks.HasLevels(t)) while (level + 1 < t.Levels && Math.Max(t.Width, t.Height) >> level > 128) level++;
         byte[]? px = null;
         // Some textures promise more levels than they have.
-        for (; px == null; level--) try { px = DDSIO.GetPixels(t, level); } catch (Exception) { if (level == 0) return false; }
+        for (; px == null; level--) try { px = DDSIO.GetPixels(t, level); } catch (Exception) { if (level == 0) return default; }
         int seen = 0, odd = 0; double reds = 0, greens = 0, blues = 0;
         for (int i = 0; i + 3 < px.Length; i += 4)
         {
@@ -94,7 +105,6 @@ static class HairModel
             if (px[i + 3] < 77 || red + green + blue <= 24 || blue > 120 && red + green < blue / 2) continue;   // see-through, black, or the pure blue of hair ties, scarves and feathers
             seen++; reds += red; greens += green; blues += blue; if (green > red * 1.25 && blue < green * 0.35) odd++;
         }
-        if (blues > Math.Max(reds, greens) * 0.9) return false;   // grey, black, blue or teal
-        return odd > seen * 0.012 || greens > Math.Max(reds, blues) * 1.15 || greens > reds * 1.08 && blues < greens * 0.5;
+        return (seen, odd, reds, greens, blues);
     }
 }

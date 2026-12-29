@@ -7,6 +7,7 @@ A Windows app for making GTA V multiplayer faces outside the game, with a live 3
 - All 46 parents, with separate parents for shape and skin, and the third parent
 - All 20 face sliders and all 13 overlays, with colours and opacity
 - Hairstyles with colour and highlights: the game's own and those from your hair packs
+- Makeup, lipstick, blush, eyebrows and beards from your mods, under the numbers your game gives them
 - Eye colours
 - Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
 - **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
@@ -37,16 +38,24 @@ Hair is part of the clothes list in a Menyoo outfit, and its number depends on w
 - If you add or remove a pack that comes before others, the numbers after it move. An outfit saved before that can then show another style or none, in the game as well as here. The app says so when a number is past the end or its slot is empty.
 - Hair made to be coloured follows the two hair colours. Hair painted in its own colours keeps them.
 
+## Makeup, beards and eyebrows
+
+The game numbers these by a list called `facial_overlays.meta`, and mods often replace it to add their own. The app reads the list your game uses and the textures of every pack it loads, so makeup 60 in the app is makeup 60 in Menyoo. **Settings** says which packs they come from, and **Use the ones from your mods** switches back to Rockstar's originals.
+
+- A number past the end of the list shows nothing. This happens with faces made on another PC or before the list changed. The number is kept when saving.
+- When a mod puts its own picture under one of Rockstar's names, the pack's name follows in brackets.
+- GTA Online mode leaves out what mods add.
+
 ## Known limits
 
 - The preview has been compared with the game on one face only, without add-on heads. The order overlays are drawn in is an assumption.
 - Hair has not been compared with the game yet. Whether the game's hair colour also changes painted add-on hair is not known.
 - The short-hair texture that barbers put on the scalp, body overlays and the body are not shown.
-- Makeup, beards, eyebrows and skins are always the game's originals. Packs that replace them or change `facial_overlays.meta` look different in the game.
+- Makeup from mods has not been compared with the game yet. When several packs have the same texture, the app assumes the one loaded last is used.
 - A head that no switched-on pack has is shown as another head in the preview. Its number is kept when saving.
 - Packs that number their heads their own way (folders like `mp_m_freemode_01_name`) are listed but can't be used yet. Neither can packs whose archives CodeWalker can't open.
 - Menyoo lets the chin dimple and neck sliders go below zero. The game ignores the chin dimple there (measured on a screenshot), and the preview does the same. The neck is treated the same way but has not been checked.
-- Menyoo also saves a colour for makeup. The preview ignores it.
+- Menyoo also saves a colour for makeup. The preview uses it only for mod makeup stored as a mask, and ignores it for the rest.
 - GTA V Enhanced is not supported.
 
 How it all works is in [FINDINGS.md](FINDINGS.md).

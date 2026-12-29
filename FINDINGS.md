@@ -119,6 +119,14 @@ Checked on every slot of the test game: 756 male and 640 female numbers.
 - **See-through:** `ped_hair_spiked` and `ped_hair_cutout_alpha` are cut out with a soft edge, `ped_alpha` is blended, and `ped` and `ped_default` are solid.
 - **Broken files:** some add-on textures have mip levels of the wrong size or are a few rows short, and some meshes have more than 65,536 points, of which 16-bit indices reach only the first 65,536. One style in the test game has mostly invalid points and can't be shown.
 
+## Makeup lists
+- **What a number means:** an overlay's number is its position in `common\data\effects\peds\facial_overlays.meta`, one list for each of the 13 categories. The names in it are texture files. `<Item>` and `<item>` both occur and both count.
+- **Which copy counts:** the one in `update.rpf` (the `mods` copy if there is one). Copies inside add-on packs do nothing unless the pack's `content.xml` registers them. In the test game two packs carry one and neither registers it. The numbers in recently saved faces match the `update.rpf` list and no other.
+- **How much it matters:** the test game's list is shorter in some categories and longer or reordered in others. 336 of its 544 saved faces have at least one number that means something else than in Rockstar's list, most of them (238) in complexion, where the list has 4 entries instead of 12.
+- **Past the end:** saved faces also hold numbers no list has, such as makeup 216. They come from other PCs or older lists. The app shows nothing for them; the game has not been checked.
+- **Which texture is used:** for a name in several packs, the app takes the pack with the highest order in `setup2.xml`, then the later one in `dlclist.xml`, as for heads and hair. `strm_` archives hold small copies of the same names and are skipped.
+- **Colour:** the kind goes by category, as in section 3. Menyoo tints makeup from the hair palette (type 1). One mod makeup in the test game is a pure green mask and is drawn with that tint. Makeup painted green, such as camouflage, is not a mask: only a texture that is more than 90% mask colours counts.
+
 ## 6. Proposed app
 - **Windows desktop app**, C#/.NET, with a WebView2 window and a WebGL viewport.
 - **Reads the user's own `GTA5.exe` and archives** on first launch and caches what it needs. No Rockstar files are shipped with it.
@@ -131,7 +139,7 @@ Build order:
 4. Menyoo XML open and save, changing only the face block when editing an existing outfit.
 5. In-game comparison and corrections.
 6. Hair meshes (done), normal and specular maps, randomiser (done), presets.
-7. Add-on heads from `mods` (done). Optional: add-on makeup; export the finished head as a mesh and texture for Blender.
+7. Add-on heads, hair and makeup from `mods` (done). Optional: export the finished head as a mesh and texture for Blender.
 
 ## Files
 - `research/tools/GtaProbe` archive reader; `research/tools/*.py` analysis and test renderer
