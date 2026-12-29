@@ -99,7 +99,14 @@ One saved male face, front view, 1920 x 1080 screenshot. The camera was solved f
 - **Hair colour blending:** brow and beard contrast fits blending on the stored colour values. Blending in linear light fits worse next to the lips and eyes.
 
 ## 5. Saved Menyoo faces
-All 544 outfit files with face data parse. 39 use head IDs above 45 (up to 81), which come from add-on head packs in `mods`. The stock-parents version cannot show those correctly.
+All 544 outfit files with face data parse. 39 use head IDs above 45 (up to 81), which come from add-on head packs in `mods`. The app shows them when a pack that has them is switched on.
+
+## Add-on head packs
+Checked on six packs, 524 head shapes in all.
+- The number in the file name is the head ID: `mp_m_freemode_01\head_046_r.ydd` is the shape with its normal map inside, and `head_diff_046_a_whi.ytd` is the skin. Texture names inside the files often carry another head's number, so only the file name counts.
+- Male and female heads are separate files, unlike the stock ones, and a pack can have different numbers for each. Shapes and skins are separate too: one pack has shapes 46-91 and no skins for them.
+- Every head has the stock 1514 points in the stock order, 0 to 10 mm from the first stock head on average. Some have other triangles or texture coordinates, so those can't be used to tell whether a head fits. The same head with its points shuffled is 102 mm away, so the app accepts anything under 30 mm.
+- The game loads the packs listed in `common\data\dlclist.xml` of `update.rpf` (the copy in `mods` first); commented-out lines are off. When packs share a file, the app uses the one with the highest `<order value>` in `setup2.xml`, then the later one in the list. This is how DLC loading is generally described; it has not been tested in the game with two head packs.
 
 ## 6. Proposed app
 - **Windows desktop app**, C#/.NET, with a WebView2 window and a WebGL viewport.
@@ -113,7 +120,7 @@ Build order:
 4. Menyoo XML open and save, changing only the face block when editing an existing outfit.
 5. In-game comparison and corrections.
 6. Hair meshes, normal and specular maps, randomiser, presets.
-7. Optional: add-on heads and makeup from `mods`; export the finished head as a mesh and texture for Blender.
+7. Add-on heads from `mods` (done). Optional: add-on makeup; export the finished head as a mesh and texture for Blender.
 
 ## Files
 - `research/tools/GtaProbe` archive reader; `research/tools/*.py` analysis and test renderer

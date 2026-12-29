@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using MpFaceCreator;
 
-// Plain console tests, no packages. Optional arguments: a folder of real Menyoo outfits (only read, never written).
+// Plain console tests, no packages. Optional arguments: a folder of real Menyoo outfits, then the game folder and the app's cache folder to try real head packs. All are only read.
 int failed = 0, passed = 0;
 void Check(string name, bool ok) { if (ok) passed++; else { failed++; Console.WriteLine("FAIL  " + name); } }
 
@@ -48,8 +48,70 @@ try
     Check("files outside the web folder are not served", await Status("GET", "/..%2f..%2fdata/settings.json") == 404 && await Status("GET", "/cache/..%5c..%5ca.xml") == 404);
     Check("outfits outside the outfit folder are refused", await Status("POST", "/api/outfit/open", "{\"path\":\"C:\\\\Windows\\\\win.xml\"}") == 400);
     Check("unknown requests are 404", await Status("GET", "/api/nope") == 404);
+    Check("the head pack list opens before anything is read", await Status("GET", "/api/heads") == 200);
+    Check("head packs can't be read before the game files", await Status("POST", "/api/heads/detect", "{}") is >= 400 and < 500 && await Status("POST", "/api/heads/set", "{\"enabled\":true}") is >= 400 and < 500);
+    Check("files outside the head cache are not served", await Status("GET", "/heads/..%2fsettings.json") == 404 && await Status("GET", "/heads/..%5c..%5ca.xml") == 404);
 }
 finally { Directory.Delete(dir, true); }
+
+// Head packs: which ones the game loads, and which one supplies a head when several have it.
+var list = HeadPacks.ReadLoadList("<SMandatoryPacksData><Paths>\n<Item>dlcpacks:/mpheist/</Item>\n<!-- <Item>dlcpacks:/off/</Item> -->\n<Item>dlcpacks:\\\\head\\\\</Item>\n<!--\n<Item>dlcpacks:/off2/</Item>\n-->\n</Paths></SMandatoryPacksData>");
+Check("load list skips commented-out packs", list.SequenceEqual(["mpheist", "head"]));
+Check("load order is read from setup2.xml", HeadPacks.ReadOrder("<order value=\"999\" />") == 999 && HeadPacks.ReadOrder("<name>x</name>") == 0);
+
+HeadPack Pack(string id, int order, int position, int[] shapes, int[] skins) => new() { Id = id, Name = id, On = true, Order = order, Position = position, Male = new() { Shapes = shapes, Skins = skins } };
+var first = Pack("a", 5, 9, [46, 47], [46, 47]); var second = Pack("b", 5, 10, [47], []); var third = Pack("c", 9, 1, [], [46]);
+var (byShape, bySkin) = HeadPacks.Resolve([third, second, first], true);
+Check("the last loaded pack supplies a shared shape", byShape[46] == "a" && byShape[47] == "b");
+Check("shapes and skins are resolved separately", bySkin[46] == "c" && bySkin[47] == "a");
+second.On = false; third.Problem = "x"; (byShape, bySkin) = HeadPacks.Resolve([third, second, first], true);
+Check("packs that are off or unreadable supply nothing", byShape[47] == "a" && bySkin[46] == "a");
+Check("the other character is not affected", HeadPacks.Resolve([first], false) is { Shapes.Count: 0, Skins.Count: 0 });
+
+byte[] Dds(int size, int levels)
+{
+    int bytes = 0; for (int i = 0, s = size; i < levels; i++, s = Math.Max(1, s / 2)) bytes += Math.Max(1, (s + 3) / 4) * Math.Max(1, (s + 3) / 4) * 8;
+    var dds = new byte[128 + bytes]; BitConverter.GetBytes(size).CopyTo(dds, 12); BitConverter.GetBytes(size).CopyTo(dds, 16); BitConverter.GetBytes(levels).CopyTo(dds, 28); "DXT1"u8.CopyTo(dds.AsSpan(84)); dds[^1] = 77;
+    return dds;
+}
+var small = HeadPacks.Shrink(Dds(2048, 12), 1024);
+Check("large textures lose their biggest level", BitConverter.ToInt32(small, 12) == 1024 && BitConverter.ToInt32(small, 28) == 11 && small.Length == Dds(1024, 11).Length && small[^1] == 77);
+Check("a large texture without smaller levels is kept", HeadPacks.Shrink(Dds(2048, 1), 1024).Length == Dds(2048, 1).Length);
+
+if (args.Length > 2)
+{
+    // Real packs: the game folder is only read, everything is written to a temporary folder.
+    string game = args[1], temp = Path.Combine(Path.GetTempPath(), "mpface-test-" + Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(temp);
+    try
+    {
+        var library = new HeadLibrary(temp, args[2]);
+        System.Text.Json.JsonElement Wait()
+        {
+            while (true) { var v = System.Text.Json.JsonSerializer.SerializeToElement(library.View(), new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }); if (!v.GetProperty("busy").GetBoolean()) return v; Thread.Sleep(50); }
+        }
+        library.Detect(game); var view = Wait(); var packs = view.GetProperty("packs").EnumerateArray().ToList();
+        Console.WriteLine($"found {packs.Count} head packs: " + string.Join(", ", packs.Select(p => p.GetProperty("name").GetString() + (p.GetProperty("on").GetBoolean() ? " (on)" : ""))));
+        Check("search finishes without an error", view.GetProperty("error").ValueKind == System.Text.Json.JsonValueKind.Null && packs.Count > 0);
+        Check("only packs the game loads that add heads start on", packs.All(p => p.GetProperty("on").GetBoolean() == (p.GetProperty("loaded").GetBoolean() && p.GetProperty("addsHeads").GetBoolean())));
+        Check("packs that are on are ready to use", packs.Where(p => p.GetProperty("on").GetBoolean()).All(p => p.GetProperty("ready").GetBoolean()));
+
+        // A pack picked by hand, from a copy outside the game folder, which then gets damaged.
+        var smallest = packs.Where(p => p.GetProperty("addsHeads").GetBoolean()).Select(p => p.GetProperty("folder").GetString()!).MinBy(f => HeadPacks.Archives(f).Sum(a => new FileInfo(a).Length))!;
+        var mine = Path.Combine(temp, "picked", "my heads"); Directory.CreateDirectory(mine); foreach (var a in HeadPacks.Archives(smallest)) File.Copy(a, Path.Combine(mine, Path.GetFileName(a)));
+        System.Text.Json.JsonElement Mine(System.Text.Json.JsonElement v) => v.GetProperty("packs").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "my heads");
+        library.Add([mine], game); var one = Mine(Wait()); var id = one.GetProperty("id").GetString()!;
+        Check("a pack picked by hand is on and ready", one.GetProperty("on").GetBoolean() && one.GetProperty("ready").GetBoolean() && one.GetProperty("manual").GetBoolean());
+        library.Detect(game); Check("searching again keeps it", Mine(Wait()).GetProperty("ready").GetBoolean());
+        foreach (var a in HeadPacks.Archives(mine)) File.WriteAllBytes(a, new byte[4096]);
+        library.Refresh(game); view = Wait(); one = Mine(view);
+        Check("a pack that turns unreadable is named and keeps working from the app's copy", (view.GetProperty("error").GetString() ?? "").Contains("my heads") && one.GetProperty("on").GetBoolean() && one.GetProperty("ready").GetBoolean());
+        library.SetPack(id, false, game); Wait(); library = new HeadLibrary(temp, args[2]);
+        Check("choices survive a restart", !Mine(Wait()).GetProperty("on").GetBoolean());
+        library.Remove(id); Check("removing deletes only the app's copy", !Directory.Exists(Path.Combine(library.CacheDir, id)) && HeadPacks.Archives(mine).Length > 0 && Wait().GetProperty("packs").GetArrayLength() == packs.Count);
+        library.Add([Path.Combine(temp, "picked")], game); Check("a folder without heads says so", (Wait().GetProperty("error").GetString() ?? "").Contains("No MP heads"));
+    }
+    finally { Directory.Delete(temp, true); }
+}
 
 if (args.Length > 0)
 {

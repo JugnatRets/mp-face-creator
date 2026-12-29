@@ -11,6 +11,7 @@ public interface IDialogs
     string? PickGameFolder(string? current);
     string? OpenOutfit(string? folder);
     string? SaveOutfit(string? folder, string name);
+    string[] PickHeadPacks(string? folder);
 }
 
 /// <summary>Answers the page's requests. The window calls it in-process, so the app opens no network port.</summary>
@@ -19,6 +20,7 @@ public sealed class Backend
     readonly string webDir, dataDir, settingsPath;
     readonly string? outfitOverride;
     readonly IDialogs? dialogs;
+    readonly HeadLibrary heads;
     readonly object gate = new();
     string? gameDir, error;
     string step = ""; double fraction; bool working;
@@ -34,6 +36,7 @@ public sealed class Backend
         this.webDir = Path.GetFullPath(webDir); this.dataDir = Path.GetFullPath(dataDir); this.dialogs = dialogs; this.outfitOverride = outfitOverride == null ? null : Path.GetFullPath(outfitOverride);
         settingsPath = Path.Combine(this.dataDir, "settings.json");
         Directory.CreateDirectory(this.dataDir);
+        heads = new HeadLibrary(this.dataDir, CacheDir);
         gameDir = GameExtractor.IsGameFolder(gameOverride) ? gameOverride : LoadGameDir() ?? GameLocator.Find();
     }
 
@@ -45,7 +48,7 @@ public sealed class Backend
             var path = Uri.UnescapeDataString(uri.AbsolutePath);
             if (!path.StartsWith("/api/"))
                 return method != "GET" ? Error(405, "Not allowed.")
-                    : path.StartsWith("/cache/") ? ServeFile(CacheDir, path[7..]) : ServeFile(webDir, path == "/" ? "index.html" : path[1..]);
+                    : path.StartsWith("/cache/") ? ServeFile(CacheDir, path[7..]) : path.StartsWith("/heads/") ? ServeFile(heads.CacheDir, path[7..]) : ServeFile(webDir, path == "/" ? "index.html" : path[1..]);
 
             JsonElement json = default;
             if (method == "POST" && body != null)
@@ -65,6 +68,19 @@ public sealed class Backend
                     return Ok(Status());
                 case ("POST", "/api/extract"): StartExtract(); return Ok(Status());
                 case ("POST", "/api/dirty"): Dirty = json.GetProperty("dirty").GetBoolean(); return Ok(new { });
+                case ("GET", "/api/heads"): return Ok(heads.View());
+                case ("POST", "/api/heads/detect"): heads.Detect(ReadyGame()); return Ok(heads.View());
+                case ("POST", "/api/heads/refresh"): heads.Refresh(ReadyGame()); return Ok(heads.View());
+                case ("POST", "/api/heads/set"):
+                    if (json.TryGetProperty("enabled", out var enabled)) heads.SetEnabled(enabled.GetBoolean(), ReadyGame());
+                    else heads.SetPack(Arg("id"), json.GetProperty("on").GetBoolean(), ReadyGame());
+                    return Ok(heads.View());
+                case ("POST", "/api/heads/remove"): heads.Remove(Arg("id")); return Ok(heads.View());
+                case ("POST", "/api/heads/add"):
+                    // The window asks with a folder dialog. Without a window (--serve) the page sends the path.
+                    var folders = dialogs?.PickHeadPacks(PacksFolder()) ?? [Path.GetFullPath(Arg("path"))];
+                    if (folders.Length > 0) heads.Add(folders, ReadyGame());
+                    return Ok(heads.View());
                 case ("GET", "/api/outfits"): return Ok(await Task.Run(ListOutfits));
                 case ("POST", "/api/outfit/open"): return Ok(Open(Resolve(Arg("path"))));
                 case ("POST", "/api/outfit/browse"):
@@ -90,6 +106,13 @@ public sealed class Backend
             working, step, fraction, error, desktop = dialogs != null, outfits = OutfitDir != null && Directory.Exists(OutfitDir),
         };
     }
+
+    string ReadyGame()
+    {
+        lock (gate) return !working && gameDir != null && GameExtractor.IsCacheReady(gameDir, CacheDir) ? gameDir : throw new InvalidOperationException("The game files have to be read first.");
+    }
+
+    string? PacksFolder() => gameDir == null ? null : new[] { HeadPacks.ModsFolder(gameDir), Path.Combine(gameDir, "mods"), gameDir }.FirstOrDefault(Directory.Exists);
 
     void SetGame(string dir)
     {

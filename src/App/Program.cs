@@ -104,6 +104,12 @@ sealed class MainWindow : Form, IDialogs
         return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
     }
 
+    public string[] PickHeadPacks(string? folder)
+    {
+        using var d = new FolderBrowserDialog { Description = "Pick one or more dlcpacks that have MP heads", UseDescriptionForTitle = true, InitialDirectory = folder ?? "", Multiselect = true, ShowNewFolderButton = false };
+        return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPaths : [];
+    }
+
     public string? OpenOutfit(string? folder)
     {
         using var d = new OpenFileDialog { Title = "Open a Menyoo outfit", Filter = "Menyoo outfits (*.xml)|*.xml", InitialDirectory = folder ?? "" };

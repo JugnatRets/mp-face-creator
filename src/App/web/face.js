@@ -55,9 +55,54 @@ export function newFace(male = false) {
   };
 }
 
-/** Add-on heads can't be drawn; they fall back to the first head in the preview only. */
-export const drawable = id => (id >= 0 && id < HEADS ? id : 0);
 export const addonHeads = face => [...new Set([...face.shape, ...face.skin])].filter(id => id >= HEADS);
+
+/**
+ * Where each head's shape and skin come from. The game's own 46 are the base. Head packs add numbers or restyle the stock ones,
+ * separately for each character, and separately for shape and skin because those are separate files.
+ */
+export class Heads {
+  constructor(mesh) { this.mesh = mesh; this.set({ enabled: true, packs: [], male: { shapes: {}, skins: {} }, female: { shapes: {}, skins: {} } }, new Map()); }
+
+  /** `view` is what /api/heads answers. `points` holds each pack's point file under Heads.file(pack, male). */
+  set(view, points) { this.view = view; this.points = points; this.packs = new Map(view.packs.map(p => [p.id, p])); }
+  static file = (pack, male) => `heads/${pack.id}/${male ? 'male' : 'female'}.bin?${pack.stamp}`;
+
+  source(kind, id, male) { return this.packs.get(this.view[male ? 'male' : 'female'][kind][id]); }
+  has(kind, id, male) { return (id >= 0 && id < HEADS) || !!this.source(kind, id, male); }
+
+  /** A head nothing supplies falls back to the first stock head, in the preview only. */
+  shape(id, male) {
+    const pack = this.source('shapes', id, male), size = this.mesh.count * 3;
+    if (!pack) { const i = id >= 0 && id < HEADS ? id : 0; return { positions: this.mesh.positions[i], normals: this.mesh.normals[i], bump: 'normal_' + String(i).padStart(2, '0') }; }
+    const all = this.points.get(Heads.file(pack, male)), at = pack[male ? 'male' : 'female'].shapes.indexOf(id) * size * 2;
+    return { positions: all.subarray(at, at + size), normals: all.subarray(at + size, at + size * 2), bump: this.texture(pack, id, male, 'normal') };
+  }
+  skin(id, male) {
+    const pack = this.source('skins', id, male);
+    return pack ? this.texture(pack, id, male, 'skin') : 'skin_' + String(id >= 0 && id < HEADS ? id : 0).padStart(2, '0');
+  }
+  texture(pack, id, male, kind) { return `heads/${pack.id}/tex/${male ? 'm' : 'f'}_${String(id).padStart(3, '0')}_${kind}.dds?${pack.stamp}`; }
+
+  /** Changes when a different file supplies this head, so pictures of it can be kept until then. */
+  key(id, male) { return `${this.skin(id, male)} ${this.shape(id, male).bump}`; }
+
+  /** Added heads by the pack that supplies them: [pack, ids]. `kinds` says which files count. */
+  added(male, kinds = ['shapes', 'skins']) {
+    const groups = new Map(), from = this.view[male ? 'male' : 'female'];
+    for (const kind of kinds) for (const id of Object.keys(from[kind]).map(Number)) {
+      if (id < HEADS || [...groups.values()].some(ids => ids.includes(id))) continue;
+      const pack = this.packs.get(from[kind][id]); groups.set(pack, [...groups.get(pack) ?? [], id]);
+    }
+    return [...groups].map(([pack, ids]) => [pack, ids.sort((a, b) => a - b)]);
+  }
+
+  /** Heads this face uses that nothing supplies. The third parent only counts when it is mixed in. */
+  missing(face) {
+    const used = list => face.thirdMix > 0 ? list : list.slice(0, 2);
+    return [...new Set([...used(face.shape).filter(id => !this.has('shapes', id, face.male)), ...used(face.skin).filter(id => !this.has('skins', id, face.male))])];
+  }
+}
 
 export function loadMesh(buffer, info) {
   const n = info.vertices, f = new Float32Array(buffer, 0, (info.heads * 6 + info.morphs * 3 + 2) * n);
@@ -73,6 +118,7 @@ export function loadMesh(buffer, info) {
     if (!seen.has(key)) seen.set(key, seen.size);
     mesh.weld[v] = seen.get(key);
   }
+  mesh.heads = new Heads(mesh);
   return mesh;
 }
 
@@ -82,10 +128,10 @@ export function morphFor(slider, value) {
 }
 
 export function buildShape(mesh, face) {
-  const [a, b, c] = face.shape.map(drawable), m = face.shapeMix, t = face.thirdMix, size = mesh.count * 3;
+  const heads = face.shape.map(id => mesh.heads.shape(id, face.male)), m = face.shapeMix, t = face.thirdMix, size = mesh.count * 3;
   const positions = new Float32Array(size), normals = new Float32Array(size);
   const wa = (1 - m) * (1 - t), wb = m * (1 - t);
-  const [pa, pb, pc] = [a, b, c].map(i => mesh.positions[i]), [na, nb, nc] = [a, b, c].map(i => mesh.normals[i]);
+  const [pa, pb, pc] = heads.map(h => h.positions), [na, nb, nc] = heads.map(h => h.normals);
   for (let i = 0; i < size; i++) {
     positions[i] = pa[i] * wa + pb[i] * wb + pc[i] * t;
     normals[i] = na[i] * wa + nb[i] * wb + nc[i] * t;

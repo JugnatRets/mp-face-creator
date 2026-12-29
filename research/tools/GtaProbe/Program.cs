@@ -8,19 +8,21 @@ var sw = Stopwatch.StartNew();
 GTA5Keys.LoadFromPath(game, false, null);
 Console.WriteLine($"keys {sw.ElapsedMilliseconds} ms");
 
-if (args[0] == "index")
+if (args[0] is "index" or "index-mods") // index-mods: the archives in the mods folder, into mods_index.tsv
 {
-    var files = Directory.GetFiles(game, "*.rpf").Concat(Directory.GetFiles(Path.Combine(game, "update"), "*.rpf", SearchOption.AllDirectories)).ToList();
+    bool mods = args[0] == "index-mods";
+    var files = mods ? Directory.GetFiles(Path.Combine(game, "mods"), "*.rpf", SearchOption.AllDirectories).ToList()
+        : Directory.GetFiles(game, "*.rpf").Concat(Directory.GetFiles(Path.Combine(game, "update"), "*.rpf", SearchOption.AllDirectories)).ToList();
     var bag = new ConcurrentBag<string>(); var errs = new ConcurrentBag<string>();
     void Walk(RpfFile r) {
         if (r.AllEntries != null) foreach (var e in r.AllEntries) if (e is RpfFileEntry fe) bag.Add($"{e.Path}\t{fe.GetFileSize()}");
         if (r.Children != null) foreach (var c in r.Children) Walk(c);
     }
-    Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, f => {
+    Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = mods ? 2 : 4 }, f => {
         try { var r = new RpfFile(f, Path.GetRelativePath(game, f)); r.ScanStructure(null, s => errs.Add(f + ": " + s)); Walk(r); }
         catch (Exception ex) { errs.Add(f + ": " + ex.Message); }
     });
-    File.WriteAllLines(Path.Combine(data, "rpf_index.tsv"), bag.OrderBy(x => x, StringComparer.Ordinal));
+    File.WriteAllLines(Path.Combine(data, mods ? "mods_index.tsv" : "rpf_index.tsv"), bag.OrderBy(x => x, StringComparer.Ordinal));
     Console.WriteLine($"{files.Count} rpfs, {bag.Count} entries, {errs.Count} errors, {sw.Elapsed.TotalSeconds:F1}s");
     foreach (var e in errs.Take(5)) Console.WriteLine("ERR " + e);
 }

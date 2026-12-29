@@ -1,4 +1,4 @@
-import { addonHeads, HEADS, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
+import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
 import { release, Renderer } from './renderer.js';
 
 const $ = id => document.getElementById(id);
@@ -6,7 +6,7 @@ const copy = v => JSON.parse(JSON.stringify(v));
 const TABS = ['Parents', 'Features', 'Skin', 'Makeup', 'Hair and eyes', 'Random'];
 const GROUPS = { whi: 'White', bla: 'Black', lat: 'Latin', chi: 'Chinese', pak: 'Pakistani', ara: 'Arab' };   // Rockstar's own codes in the file names
 
-let manifest, renderer, status, palettes = {}, eyeAtlas, thumbs = new Map();
+let manifest, renderer, mesh, status, palettes = {}, eyeAtlas, thumbs = new Map();
 const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '' };
 const random = { parts: ['shape', 'skin'], gender: 'any', group: 'any', ancestor: false, strength: 0.5 };
 
@@ -54,7 +54,7 @@ function commit() {
 function step(from, to) {
   if (!state[from].length) return;
   state[to].push(state.last); state.last = state[from].pop(); state.face = JSON.parse(state.last);
-  state.linked = same(state.face); show(); refreshBar(); drawPanel();
+  state.linked = same(state.face); show(); refreshBar(); drawPanel(); drawThumbs();
 }
 const same = f => f.shape.every((id, i) => id === f.skin[i]);
 const show = () => renderer.show(state.face).catch(e => toast(e.message, true));
@@ -62,20 +62,20 @@ const show = () => renderer.show(state.face).catch(e => toast(e.message, true));
 function load(face, file) {
   state.face = face; state.file = file; state.last = state.saved = JSON.stringify(face); state.original = copy(face);
   state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0];
-  show(); refreshBar(); drawPanel();
+  show(); refreshBar(); drawPanel(); drawThumbs();
 }
 
 let wasDirty = false;
 function refreshBar() {
-  const dirty = state.last !== state.saved, addons = addonHeads(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
+  const dirty = state.last !== state.saved, missing = mesh.heads.missing(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
   $('file-name').textContent = state.file?.name ?? 'New face';
   $('file-state').textContent = dirty ? 'Not saved' : state.file ? 'Saved' : '';
   $('undo').disabled = !state.undo.length; $('redo').disabled = !state.redo.length;
   $('stage-note').textContent = [
-    addons.length ? `This face uses add-on head ${addons.join(', ')}. The preview shows ${manifest.parents[0].name} in its place, but saving keeps the number.` : '',
+    missing.length ? `${mesh.heads.view.enabled ? `No head pack that’s switched on has ${state.face.male ? 'male' : 'female'} head ${missing.join(' or ')}` : `This face uses add-on ${missing.length > 1 ? 'heads' : 'head'} ${listed(missing)}, and add-on heads are off in Settings`}. The preview shows ${manifest.parents[0].name} instead, but saving keeps the number.` : '',
     issues.length ? `GTA Online’s creator can’t make this face: it has ${issues.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
-  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', v => { edit(f => { f.male = v === 'm'; }); drawPanel(); });
+  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', v => { edit(f => { f.male = v === 'm'; }); drawPanel(); drawThumbs(); });
   if (dirty !== wasDirty) { wasDirty = dirty; api('dirty', { dirty }).catch(() => {}); }
 }
 
@@ -146,10 +146,10 @@ function overlay(k) {
 
 // ---------- panels ----------
 
-const parentName = id => manifest.parents[id]?.name ?? `Add-on ${id}`;
+const parentName = id => manifest.parents[id]?.name ?? `Head ${id}`;
 function shot(id) {
-  const c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.head = id;
-  if (thumbs.has(id)) c.getContext('2d').drawImage(thumbs.get(id), 0, 0);
+  const key = mesh.heads.key(id, state.face.male), c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.head = key;
+  if (thumbs.has(key)) c.getContext('2d').drawImage(thumbs.get(key), 0, 0);
   return c;
 }
 
@@ -160,7 +160,10 @@ function parentsPanel() {
   const slots = which => h('div', { class: full ? 'slots' : 'slots two' }, titles.slice(0, full ? 3 : 2).map((title, i) => h('button', { type: 'button', class: 'slot', 'aria-pressed': String(kind === which && slot === i),
     onclick: () => { state.slot = [which, i]; drawPanel(); } }, shot(face[which][i]), h('span', {}, h('small', {}, title), h('span', {}, parentName(face[which][i]))))));
   const pick = id => { edit(f => { f[kind][slot] = id; if (!full || state.linked) f.shape[slot] = f.skin[slot] = id; }); drawPanel(); };
-  const grid = male => h('div', { class: 'faces' }, manifest.parents.filter(p => male == null || p.male === male).map(p => h('button', { type: 'button', class: 'face', title: full ? `${p.name}, ID ${p.id}` : p.name, 'aria-pressed': String(face[kind][slot] === p.id), onclick: () => pick(p.id) }, shot(p.id), p.name)));
+  const cell = ({ id, name }) => h('button', { type: 'button', class: 'face', title: full ? `${name}, ID ${id}` : name, 'aria-pressed': String(face[kind][slot] === id), onclick: () => pick(id) }, shot(id), id < HEADS ? name : String(id));
+  const grid = male => h('div', { class: 'faces' }, manifest.parents.filter(p => male == null || p.male === male).map(cell));
+  // GTA Online has no add-on heads, so its mode doesn't list them.
+  const added = full ? mesh.heads.added(face.male, state.linked ? undefined : [kind === 'shape' ? 'shapes' : 'skins']) : [];
 
   const mix = (label, key, left, right) => slider({ label, value: face[key], set: (f, v) => { f[key] = v; }, left, right });
   return [
@@ -172,6 +175,7 @@ function parentsPanel() {
     h('section', { class: 'group' }, h('header', {}, h('h3', {}, `Choose ${titles[slot].toLowerCase()}${slot === 2 ? ' parent' : ''}${full && !state.linked ? (kind === 'skin' ? ' for skin' : ' for shape') : ''}`),
       full && h('label', { class: 'check' }, 'Head ID', h('input', { type: 'number', min: 0, max: 255, value: face[kind][slot], style: 'width:64px', onchange: e => pick(Math.min(255, Math.max(0, Math.round(+e.target.value) || 0))) }))),
       slot === 2 && face.thirdMix === 0 && h('p', { class: 'note' }, 'Raise “Third parent” above zero to see this one.'), full ? grid() : grid(slot === 0)),
+    added.map(([pack, ids]) => h('section', { class: 'group' }, h('h3', {}, `Add-on heads from ${pack.name}`), h('div', { class: 'faces' }, ids.map(id => cell({ id, name: parentName(id) }))))),
   ];
 }
 
@@ -312,17 +316,101 @@ function setupStage() {
   cameraBar('front');
 }
 
-/** Pictures of the 46 parents, drawn from the game's files a few at a time so the page stays responsive. */
-async function drawThumbs(mesh) {
-  const maker = new Renderer(document.createElement('canvas'), manifest, mesh, 512), blank = newFace();
+let thumbRun = 0;
+/** Pictures of the parents this character can use, drawn from the game's files a few at a time so the page stays responsive. */
+async function drawThumbs() {
+  const run = ++thumbRun, { male } = state.face, { heads } = mesh, ids = [...Array(HEADS).keys(), ...heads.added(male).flatMap(([, list]) => list)].filter(id => !thumbs.has(heads.key(id, male)));
+  if (!ids.length) return;
+  const maker = new Renderer(document.createElement('canvas'), manifest, mesh, 512), blank = newFace(male);
   blank.overlays.forEach(o => { o.index = NONE; });
-  for (let id = 0; id < HEADS; id++) {
-    const picture = await maker.picture({ ...blank, shape: [id, id, id], skin: [id, id, id] }, 96);
-    thumbs.set(id, picture);
-    document.querySelectorAll(`canvas[data-head="${id}"]`).forEach(c => c.getContext('2d').drawImage(picture, 0, 0));
-    if (id % 4 === 3) await new Promise(r => setTimeout(r));
+  try {
+    for (const [n, id] of ids.entries()) {
+      const key = heads.key(id, male), picture = await maker.picture({ ...blank, shape: [id, id, id], skin: [id, id, id] }, 96).catch(() => null);
+      if (run !== thumbRun) return;   // another character or other packs: that run draws what is needed now
+      if (!picture) continue;
+      thumbs.set(key, picture);
+      document.querySelectorAll('canvas.shot').forEach(c => { if (c.dataset.head === key) c.getContext('2d').drawImage(picture, 0, 0); });
+      if (n % 4 === 3) await new Promise(r => setTimeout(r));
+    }
+  } finally { release(maker); }
+}
+
+// ---------- settings: add-on heads ----------
+
+const listed = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const ranges = ids => { const out = []; for (const id of [...ids].sort((a, b) => a - b)) { if (out.length && id === out.at(-1)[1] + 1) out.at(-1)[1] = id; else out.push([id, id]); } return listed(out.map(([a, b]) => a === b ? String(a) : `${a} to ${b}`)); };
+
+/** Loads the point files of the packs in use, then redraws everything that shows a head. */
+async function applyHeads(view) {
+  const points = new Map(), jobs = [];
+  for (const male of [true, false]) for (const id of new Set(Object.values(view[male ? 'male' : 'female'].shapes))) {
+    const file = Heads.file(view.packs.find(p => p.id === id), male), had = mesh.heads.points.get(file);
+    if (had) points.set(file, had);
+    else jobs.push(fetch('/' + file).then(async r => { if (!r.ok) throw new Error('A head pack couldn’t be read. Detect the packs again in Settings.'); points.set(file, new Float32Array(await r.arrayBuffer())); }));
   }
-  release(maker);
+  await Promise.all(jobs);
+  mesh.heads.set(view, points);
+  show(); refreshBar(); drawPanel(); drawThumbs();
+}
+
+/** Follows background work on the packs until it is done. */
+async function followHeads(view) {
+  drawHeads(view);
+  while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('heads'); drawHeads(view); }
+  await applyHeads(view);
+  return view;
+}
+const headsAction = (path, body) => attempt(async () => { try { await followHeads(await api('heads/' + path, body)); } catch (e) { drawHeads(await api('heads')); throw e; } })();
+
+function drawHeads(view) {
+  const { busy, enabled } = view, uses = (kind, male) => view[male ? 'male' : 'female'][kind];
+  $('heads-on').checked = enabled; $('heads-on').disabled = $('heads-detect').disabled = $('heads-add').disabled = busy;
+  $('heads-progress').hidden = !busy; $('heads-step').textContent = view.step; document.querySelector('#heads-progress progress').value = view.fraction;
+  $('heads-error').textContent = view.error ?? '';
+  $('packs').className = enabled ? '' : 'off';
+  const row = p => {
+    const add = l => l.filter(i => i >= HEADS), stock = l => l.some(i => i < HEADS), men = add(p.male.shapes), women = add(p.female.shapes), bare = new Set([...men.filter(i => !p.male.skins.includes(i)), ...women.filter(i => !p.female.skins.includes(i))]);
+    const restyled = [[p.male, 'male'], [p.female, 'female']].filter(([s]) => stock(s.shapes) || stock(s.skins)).map(([, name]) => name);
+    // The pack that loads last wins, as in the game.
+    const beaten = new Map(); if (p.on && p.ready && enabled) for (const male of [true, false]) for (const id of (male ? p.male : p.female).shapes) { const by = uses('shapes', male)[id]; if (by && by !== p.id) beaten.set(by, (beaten.get(by) ?? new Set()).add(id)); }
+    const lines = p.problem ? [p.problem] : [
+      men.length || women.length ? `${men.length} male and ${women.length} female heads, IDs ${ranges(new Set([...men, ...women]))}.` : '',
+      restyled.length ? `${men.length || women.length ? 'Also changes' : 'Changes'} how the game’s own parents look on ${listed(restyled)} characters.` : '',
+      bare.size ? `Has no skins for IDs ${ranges(bare)}, only shapes.` : '',
+      p.missing ? 'Its folder is gone.' : '',
+      ...[...beaten].map(([by, ids]) => `${view.packs.find(x => x.id === by).name} is used instead for IDs ${ranges(ids)}.`),
+      p.unfit ? `${p.unfit} heads were left out because they’re damaged or not made from the MP head.` : '',
+    ];
+    return h('li', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.on, disabled: busy || !enabled || !!p.problem, onchange: e => headsAction('set', { id: p.id, on: e.target.checked }) }), h('span', {}, p.name)),
+      p.manual && h('button', { type: 'button', disabled: busy, 'aria-label': `Remove ${p.name} from the list`, onclick: () => headsAction('remove', { id: p.id }) }, 'Remove'),
+      h('p', { class: 'note', title: p.folder }, lines.filter(Boolean).join(' ')));
+  };
+  const group = (title, packs, note) => packs.length > 0 && h('section', {}, h('h4', {}, title), note && h('p', { class: 'note' }, note), h('ul', {}, packs.map(row)));
+  $('packs').replaceChildren(...[
+    group('Loaded by your game', view.packs.filter(p => p.loaded)),
+    group('Not loaded by your game', view.packs.filter(p => !p.loaded), 'Faces made with these won’t look the same in the game until you add the pack to your dlclist.'),
+    !view.packs.length && !busy && h('p', { class: 'note' }, view.detected ? 'No head packs were found in your mods folder.' : 'Not searched yet.'),
+  ].filter(Boolean));
+  $('packs-note').hidden = !view.unreadable.length; $('packs-note').textContent = view.unreadable.length ? `Couldn’t open ${listed(view.unreadable)}, so any heads in there are missing from this list.` : '';
+}
+
+function setupSettings() {
+  $('settings-open').onclick = attempt(async () => { $('settings').showModal(); drawHeads(await api('heads')); });
+  $('heads-on').onchange = e => headsAction('set', { enabled: e.target.checked });
+  $('heads-detect').onclick = () => headsAction('detect', {});
+  $('heads-add').onclick = async () => {
+    const path = status.desktop ? '' : await ask('Add a dlcpack', 'Type the path of the dlcpack folder.', 'Add', '');
+    if (path != null) headsAction('add', { path });
+  };
+}
+
+/** Uses the packs from last time, and looks for them by itself the first time. */
+async function startHeads() {
+  const first = await api('heads');
+  await applyHeads(first);
+  const view = await followHeads(await api(first.detected ? 'heads/refresh' : 'heads/detect', {}));
+  const on = view.packs.filter(p => p.on);
+  if (!first.detected && view.packs.length) toast(on.length ? `Add-on heads from ${listed(on.map(p => p.name))} are on. You can change this in Settings.` : `Found ${view.packs.length} head ${view.packs.length === 1 ? 'pack' : 'packs'}. You can switch them on in Settings.`);
 }
 
 /** Swatch colours: each palette row runs from dark to light, so take a point in its upper middle. */
@@ -337,10 +425,10 @@ async function start() {
   $('setup').hidden = true; $('app').hidden = false;
   const read = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not read ${url}.`); return r; };
   const [m, buffer] = await Promise.all([read('/cache/manifest.json').then(r => r.json()), read('/cache/mesh.bin').then(r => r.arrayBuffer())]);
-  manifest = m; const mesh = loadMesh(buffer, manifest.mesh);
+  manifest = m; mesh = loadMesh(buffer, manifest.mesh);
   renderer = new Renderer($('view'), manifest, mesh);
   palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
-  setupStage();
+  setupStage(); setupSettings();
   $('undo').onclick = () => step('undo', 'redo'); $('redo').onclick = () => step('redo', 'undo'); $('save').onclick = save; $('save-new').onclick = saveNew; $('open').onclick = openList;
   $('ask-cancel').onclick = () => $('ask').close();
   $('new').onclick = async () => { if (await mayDiscard()) load(newFace(state.face.male), null); };
@@ -351,7 +439,7 @@ async function start() {
     if (act) { e.preventDefault(); document.activeElement?.blur?.(); act.click(); }
   });
   load(newFace(), null); setMode('full');
-  await drawThumbs(mesh);
+  await startHeads().catch(e => toast(e.message, true));
 }
 
 async function setup() {

@@ -1,5 +1,5 @@
 // Draws the face. First it builds the skin the way the game's skinblend shader does, then it lights the head.
-import { buildShape, drawable, EYE_RECT, NONE, OVERLAY_DRAW_ORDER, OVERLAYS } from './face.js';
+import { buildShape, EYE_RECT, NONE, OVERLAY_DRAW_ORDER, OVERLAYS } from './face.js';
 import { parseDds } from './dds.js';
 
 const FULLSCREEN = `#version 300 es
@@ -115,7 +115,8 @@ export class Renderer {
   }
 
   async load(name) {
-    const reply = await fetch(`/cache/tex/${name}.dds`);
+    const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : `/cache/tex/${name}.dds`);
+    if (!reply.ok && pack && name.includes('_normal.dds')) return this.texture('normal_00');   // some add-on heads have no surface detail of their own
     if (!reply.ok) throw new Error(`Missing texture ${name}`);
     const dds = parseDds(await reply.arrayBuffer()), gl = this.gl, texture = gl.createTexture(), point = name.endsWith('_tint');
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -157,7 +158,7 @@ export class Renderer {
   /** Updates the picture. Shape changes show at once; skin changes wait until their textures are loaded, keeping the old skin until then. */
   async show(face) {
     this.setShape(face);
-    const turn = ++this.turn, skinKey = JSON.stringify([face.skin, face.shape, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays]);
+    const turn = ++this.turn, { skins, bumps } = this.sources(face), skinKey = JSON.stringify([skins, bumps, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays]);
     if (skinKey !== this.skinKey) {
       const textures = await this.gather(face);
       if (turn !== this.turn) return;
@@ -177,18 +178,20 @@ export class Renderer {
       .filter(l => l.value.index !== NONE && l.value.opacity > 0 && l.item?.kind);
   }
 
+  /** The texture names of the three skins and the three surface maps this face mixes. */
+  sources(face) { const { heads } = this.mesh; return { skins: face.skin.map(id => heads.skin(id, face.male)), bumps: face.shape.map(id => heads.shape(id, face.male).bump) }; }
+
   async gather(face) {
-    const id = n => String(drawable(n)).padStart(2, '0'), names = new Set(['eyes', 'spec', 'hair_tint', 'makeup_tint']);
-    face.skin.forEach(s => names.add('skin_' + id(s))); face.shape.forEach(s => names.add('normal_' + id(s)));
+    const { skins, bumps } = this.sources(face), names = new Set(['eyes', 'spec', 'hair_tint', 'makeup_tint', ...skins, ...bumps]);
     for (const { item } of this.layers(face)) { names.add(item.name); if (item.normal) names.add(item.name + '_n'); if (item.spec) names.add(item.name + '_s'); }
     const list = [...names];
     return Object.fromEntries((await Promise.all(list.map(n => this.texture(n)))).map((t, i) => [list[i], t.texture]));
   }
 
   compose(face, t) {
-    const gl = this.gl, id = n => String(drawable(n)).padStart(2, '0');
-    this.run(this.skin, 'parents', face.skin.map(s => t['skin_' + id(s)]), [face.skinMix, face.thirdMix, 0, 0]);
-    this.run(this.bump, 'parents', face.shape.map(s => t['normal_' + id(s)]), [face.shapeMix, face.thirdMix, 0, 0]);
+    const gl = this.gl, { skins, bumps } = this.sources(face);
+    this.run(this.skin, 'parents', skins.map(s => t[s]), [face.skinMix, face.thirdMix, 0, 0]);
+    this.run(this.bump, 'parents', bumps.map(s => t[s]), [face.shapeMix, face.thirdMix, 0, 0]);
     this.run(this.spec, 'copy', [t.spec]);
     for (const { k, value, item } of this.layers(face)) {
       const colour = v => Math.min(63, Math.max(0, v)), palette = OVERLAYS[k].tint === 'makeup' ? t.makeup_tint : t.hair_tint;

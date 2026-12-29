@@ -154,8 +154,7 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
                     foreach (var (priority, rx) in wanted)
                     {
                         if (!rx.IsMatch(entry.Path)) continue;
-                        var data = entry.File.ExtractFile(entry) ?? throw new InvalidDataException($"Could not extract {entry.Path}.");
-                        if (entry is RpfResourceFileEntry res) data = ResourceBuilder.AddResourceHeader(res, ResourceBuilder.Compress(data));
+                        var data = ReadEntry(entry);
                         var name = entry.Name.ToLowerInvariant();
                         var key = name == "global.gxt2" ? $"gxt:{priority:D2}:{entry.Path}" : name;
                         found.AddOrUpdate(key, (priority, data), (_, old) => old.Priority > priority ? old : (priority, data));
@@ -167,10 +166,26 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
         return found.ToDictionary(k => k.Key, k => k.Value.Data);
     }
 
-    static IEnumerable<RpfFileEntry> Entries(RpfFile rpf)
+    /// <summary>A file's bytes as they would be on disk: game resources keep their header.</summary>
+    internal static byte[] ReadEntry(RpfFileEntry entry)
     {
-        foreach (var e in rpf.AllEntries ?? []) if (e is RpfFileEntry file) yield return file;
-        foreach (var child in rpf.Children ?? []) foreach (var e in Entries(child)) yield return e;
+        var data = entry.File.ExtractFile(entry) ?? throw new InvalidDataException($"Could not extract {entry.Path}.");
+        return entry is RpfResourceFileEntry res ? ResourceBuilder.AddResourceHeader(res, ResourceBuilder.Compress(data)) : data;
+    }
+
+    /// <summary>The points of the first stock head (x, y, z), from the cache. Any head built on it has the same points in the same order, a few millimetres away.</summary>
+    internal static float[] ReadStockHead(string cacheDir)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(cacheDir, "manifest.json")));
+        var bytes = new byte[doc.RootElement.GetProperty("mesh").GetProperty("vertices").GetInt32() * 12]; var points = new float[bytes.Length / 4];
+        using var file = File.OpenRead(Path.Combine(cacheDir, "mesh.bin")); file.ReadExactly(bytes); Buffer.BlockCopy(bytes, 0, points, 0, bytes.Length);
+        return points;
+    }
+
+    internal static IEnumerable<RpfFileEntry> Entries(RpfFile? rpf)
+    {
+        foreach (var e in rpf?.AllEntries ?? []) if (e is RpfFileEntry { Path: not null } file) yield return file;
+        foreach (var child in rpf?.Children ?? []) foreach (var e in Entries(child)) yield return e;
     }
 
     /// <summary>mesh.bin: head positions, head normals, morph offsets (all float3), UVs (float2), then uint16 indices.</summary>
@@ -308,7 +323,7 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
 
     static string Text(byte[] data) => new StreamReader(new MemoryStream(data)).ReadToEnd();
 
-    static Texture[] LoadTextures(byte[] ytd)
+    internal static Texture[] LoadTextures(byte[] ytd)
     {
         var y = new YtdFile(); y.Load(ytd);
         return y.TextureDict.Textures.data_items;
