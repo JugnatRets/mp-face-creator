@@ -48,14 +48,14 @@ The game numbers these by a list called `facial_overlays.meta`, and mods often r
 
 ## Known limits
 
-- The preview has been compared with the game on one face only, without add-on heads. The order overlays are drawn in is an assumption.
-- Hair has not been compared with the game yet. Whether the game's hair colour also changes painted add-on hair is not known.
-- The short-hair texture that barbers put on the scalp, body overlays and the body are not shown.
-- Makeup from mods has not been compared with the game yet. When several packs have the same texture, the app assumes the one loaded last is used.
+- The preview has been compared with the game on two faces, one of them with an add-on head, makeup from mods and one of the game's hairstyles. The order overlays are drawn in is an assumption.
+- Whether the game's hair colour also changes painted add-on hair is not known.
+- Tattoos are not shown. That includes hair fades and baby hairs, which the game saves as tattoos on the head. Clothing items such as 3D eyelashes, body overlays and the body are not shown either.
+- When several packs have the same makeup texture, the app takes the one loaded last. This was right for the one eyebrow that could be checked.
 - A head that no switched-on pack has is shown as another head in the preview. Its number is kept when saving.
 - Packs that number their heads their own way (folders like `mp_m_freemode_01_name`) are listed but can't be used yet. Neither can packs whose archives CodeWalker can't open.
 - Menyoo lets the chin dimple and neck sliders go below zero. The game ignores the chin dimple there (measured on a screenshot), and the preview does the same. The neck is treated the same way but has not been checked.
-- Menyoo also saves a colour for makeup. The preview uses it only for mod makeup stored as a mask, and ignores it for the rest.
+- Menyoo also saves a colour for makeup. The preview uses it only for mod makeup stored as a mask, and ignores it for the rest. What the game does with it is not known yet.
 - GTA V Enhanced is not supported.
 
 How it all works is in [FINDINGS.md](FINDINGS.md).

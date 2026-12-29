@@ -98,6 +98,17 @@ One saved male face, front view, 1920 x 1080 screenshot. The camera was solved f
 - **Slider 18 at -0.99:** the chin outline matches a dimple of zero (0.25 px average difference). The absolute value is off by 1.24 px and a reversed morph by 0.94 px. 269 of the 544 saved faces have a negative value here.
 - **Hair colour blending:** brow and beard contrast fits blending on the stored colour values. Blending in linear light fits worse next to the lips and eyes.
 
+One saved female face, front view, 1080 x 1920: an add-on head mixed with two of the game's, makeup and eyebrows from mods, one of the game's hairstyles. The camera was solved from 19 points, mostly moles and the corners of the eyes and mouth.
+- **Shape:** average miss 1.2 px on a head 349 px wide. With another pack's head under the same ID it is 2.5 px, so the head comes from the pack in `dlclist.xml`, as assumed.
+- **Makeup numbers:** the face was drawn with each of the 83 makeups and 17 lipsticks on the `update.rpf` list. The saved number fits best both times. The blush is too faint to tell.
+- **Strength:** the saved opacity (0.37 and 0.41) is at or next to the best fit for makeup and lipstick, so opacity is a plain linear mix.
+- **Which copy of a texture:** the eyebrow is the mod's (order 31), not the copy in patchday1ng, patchday4ng or `x64v.rpf`.
+- **Hair:** the outline and strands match the hairstyle at that number. White shine spread evenly made dark hair grey, so the app now puts it only on the light strands: 30, 24, 23 against 26, 19, 17 in the game, where it was 41, 38, 39.
+- **Pores:** the shine map has a dark dot for each pore. Drawn sharply they look like freckles, which the game doesn't show, so the app softens that map.
+- **Skin colours** in matching spots differ by about 10 of 255, with the light set by eye.
+- **Not settled:** whether the makeup's saved colour tints it. Tinting fits the eyelids and hides a mole in the texture that the game doesn't show either; no tint fits the nose and cheeks better. Two faint marks on the forehead and cheek are not in any texture checked.
+- **Not makeup:** the baby hairs are a head tattoo with `usesTintColor`, and the lashes a clothing item (component 10).
+
 ## 5. Saved Menyoo faces
 All 544 outfit files with face data parse. 39 use head IDs above 45 (up to 81), which come from add-on head packs in `mods`. The app shows them when a pack that has them is switched on.
 

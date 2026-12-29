@@ -46,7 +46,7 @@ void main(){
   vec3 base = pow(texture(skin,uv).rgb, vec3(2.2)), n0 = normalize(N), v = normalize(-P);
   vec2 e = (uv-eyeRect.xy)/eyeRect.zw; bool eye = all(greaterThan(e,vec2(0.))) && all(lessThan(e,vec2(1.)));
   vec3 m = texture(bump,uv).rgb*2.-1.; m.z = sqrt(max(1.-dot(m.xy,m.xy), .05));
-  vec3 n = eye ? n0 : bend(n0, m); vec2 sp = texture(spec,uv).rg;
+  vec3 n = eye ? n0 : bend(n0, m); vec2 sp = texture(spec,uv,2.5).rg;   // softened: the map has a dot for every pore, and sharp dots look like freckles
   vec3 k = normalize(key), fill = normalize(vec3(-k.x*1.2, .1, .75)), rim = normalize(vec3(-k.x*.8, .5, -.9));
   vec3 w = eye ? vec3(.2) : vec3(.38,.2,.14);   // red light travels furthest through skin
   #define LIT(l) clamp((dot(n,l)+w)/(1.+w), 0., 1.)
@@ -84,8 +84,9 @@ void main(){
   #define LIT(l) clamp((dot(n,l)+.35)/1.35, 0., 1.)
   vec3 light = vec3(1.,.965,.92)*1.12*LIT(k) + vec3(.62,.74,.9)*.3*LIT(fill) + mix(vec3(.1,.09,.085), vec3(.25,.27,.31), n.y*.5+.5);
   vec3 r = c*light;
-  r += (vec3(1.,.97,.93)*.05 + c*.5)*strand(along,k,v,40.)*LIT(k)*.5 + c*.35*strand(along,k,v,10.)*LIT(k) + vec3(.7,.8,1.)*.018*strand(along,fill,v,24.)*LIT(fill);
-  r += vec3(.75,.85,1.)*.05*pow(1.-abs(dot(n,v)), 3.)*max(dot(n,rim)+.4, 0.);
+  float gleam = clamp(t.g*1.6, 0., 1.);   // white shine only on the light strands. Spread evenly it turns dark hair grey, which it isn't in the game.
+  r += (vec3(1.,.97,.93)*.05*gleam + c*.5)*strand(along,k,v,40.)*LIT(k)*.5 + c*.35*strand(along,k,v,10.)*LIT(k) + vec3(.7,.8,1.)*.018*gleam*strand(along,fill,v,24.)*LIT(fill);
+  r += vec3(.75,.85,1.)*.05*gleam*pow(1.-abs(dot(n,v)), 3.)*max(dot(n,rim)+.4, 0.);
   float f = smoothstep(fade.x, fade.y, height)*(!soft ? 1. : kind == 1 ? a : smoothstep(.06, .5, a));
   o = vec4(pow(clamp(r,0.,1.), vec3(1./2.2))*f, f); }`;
 
