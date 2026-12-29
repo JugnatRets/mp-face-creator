@@ -72,7 +72,7 @@ public sealed class Backend
                     allowed.Add(Path.GetFullPath(picked));
                     return Ok(Open(Path.GetFullPath(picked)));
                 case ("POST", "/api/outfit/save"): { var p = Resolve(Arg("path")); MenyooOutfit.Save(p, FaceArg()); return Ok(Describe(p)); }
-                case ("POST", "/api/outfit/new"): return Ok(SaveNew(Arg("name"), FaceArg()));
+                case ("POST", "/api/outfit/new"): return Ok(SaveNew(Arg("name"), FaceArg(), json.TryGetProperty("from", out var from) && from.GetString() is { } source ? Resolve(source) : null));
                 default: return Error(404, "Unknown request.");
             }
         }
@@ -137,7 +137,7 @@ public sealed class Backend
     sealed record OutfitRef(string Path, string Name);
     OutfitRef Describe(string p) => new(OutfitDir != null && Inside(OutfitDir, p) ? Path.GetRelativePath(OutfitDir, p) : p, Path.GetFileNameWithoutExtension(p));
 
-    object SaveNew(string name, Face face)
+    object SaveNew(string name, Face face, string? from)
     {
         name = name.Trim();
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new InvalidDataException("That name can't be used for a file.");
@@ -153,7 +153,7 @@ public sealed class Backend
             path = Path.Combine(OutfitDir ?? throw new InvalidOperationException("Pick your GTA V folder first."), name + ".xml");
             if (File.Exists(path)) throw new InvalidDataException("An outfit with that name already exists.");
         }
-        if (File.Exists(path)) MenyooOutfit.Save(path, face); else MenyooOutfit.SaveNew(path, face);
+        MenyooOutfit.SaveNew(path, face, from);
         return Describe(path);
     }
 

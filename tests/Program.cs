@@ -38,6 +38,11 @@ try
     Check("first save keeps the original as .bak", File.ReadAllBytes(file + ".bak").SequenceEqual(before));
     Check("second save is the current face", MenyooOutfit.Read(file)!.Eye == 4);
 
+    var copied = Path.Combine(dir, "b.xml"); MenyooOutfit.SaveNew(copied, face, file);
+    Check("a copy keeps the rest of the outfit", File.ReadAllText(copied, Encoding.Latin1).Contains("<:anonymous") && Same(face, MenyooOutfit.Read(copied)!));
+    var flat = "<OutfitPedData><ModelHash>0x705e61f2</ModelHash><PedProperties>" + Regex.Replace(created[created.IndexOf("<HeadFeatures")..(created.IndexOf("</HeadFeatures>") + 15)], @"\n\t*", "") + "</PedProperties></OutfitPedData>";
+    Check("one-line outfits stay on one line", !MenyooOutfit.Replace(flat, face).Contains('\n') && Same(face, MenyooOutfit.Parse(MenyooOutfit.Replace(flat, face))!));
+
     var backend = new Backend(dir, Path.Combine(dir, "data"), null);
     async Task<int> Status(string method, string path, string? body = null) => (await backend.Handle(method, path, body == null ? null : new MemoryStream(Encoding.UTF8.GetBytes(body)))).Status;
     Check("files outside the web folder are not served", await Status("GET", "/..%2f..%2fdata/settings.json") == 404 && await Status("GET", "/cache/..%5c..%5ca.xml") == 404);

@@ -86,6 +86,7 @@ public static partial class MenyooOutfit
             var overlays = OverlayNodes(old).Select(m => m.Groups[1].Value).ToArray();
             int line = text.LastIndexOf('\n', start) + 1;
             var indent = text[line..start]; if (indent.Trim().Length > 0) indent = "\t\t";
+            if (!old.Contains('\n') && sliders.Length > 0) newline = "";   // Menyoo writes everything on one line
             block = Build(face, indent, newline, sliders.Length == 20 ? sliders : null, overlays.Length == 13 ? overlays : null);
         }
         else
@@ -120,7 +121,13 @@ public static partial class MenyooOutfit
         WriteSafely(path, updated);
     }
 
-    public static void SaveNew(string path, Face face) => WriteSafely(path, Enc.GetBytes(Create(face)));
+    /// <summary>Writes a new outfit. With <paramref name="from"/>, it is a copy of that outfit (clothes and all) wearing the new face.</summary>
+    public static void SaveNew(string path, Face face, string? from = null)
+    {
+        var data = Enc.GetBytes(from == null ? Create(face) : Replace(Enc.GetString(File.ReadAllBytes(from)), face));
+        if (File.Exists(path) && !File.Exists(path + ".bak")) File.Copy(path, path + ".bak");
+        WriteSafely(path, data);
+    }
 
     static void WriteSafely(string path, byte[] data)
     {
@@ -163,7 +170,11 @@ public static partial class MenyooOutfit
     static string Build(Face f, string indent, string newline, string[]? sliderTags, string[]? overlayTags)
     {
         var sb = new StringBuilder();
-        void Line(int depth, string s) => sb.Append(newline).Append(indent).Append('\t', depth).Append(s);
+        void Line(int depth, string s)
+        {
+            if (newline.Length > 0) sb.Append(newline).Append(indent).Append('\t', depth);
+            sb.Append(s);
+        }
         void Tag(int depth, string name, object value) => Line(depth, $"<{name}>{(value is float v ? Num(v) : value)}</{name}>");
         sb.Append("<HeadFeatures WasInArray=\"true\">");
         Line(1, "<ShapeAndSkinTone>");

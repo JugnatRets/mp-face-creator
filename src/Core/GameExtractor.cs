@@ -14,7 +14,7 @@ namespace MpFaceCreator;
 public sealed class GameExtractor(string gameDir, string cacheDir)
 {
     /// <summary>Raise when the cache layout changes, so old caches are rebuilt.</summary>
-    public const int CacheVersion = 1;
+    public const int CacheVersion = 2;
 
     public const int HeadCount = 46;
 
@@ -30,13 +30,16 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
         "chin_pointed", "chin_square", "chin_bum", "neck_male",
     ];
 
-    /// <summary>Overlay categories in native index order, with the prefix of their label in the game's text table.</summary>
-    static readonly (string Category, string Label)[] Overlays =
+    /// <summary>
+    /// Overlay categories in native index order: name in facial_overlays.meta, prefix of its labels in the game's text table,
+    /// and how the skinblend shader mixes it in. "mask" is tinted from a palette, "grey" uses the overlay blend, "colour" is drawn as is.
+    /// </summary>
+    static readonly (string Category, string Label, string Kind)[] Overlays =
     [
-        ("blemishes", "CC_SKINBLEM_"), ("facialHair", "CC_BEARD_"), ("eyebrow", "CC_EYEBRW_"), ("aging", "CC_SKINAGE_"),
-        ("makeup", "CC_MKUP_"), ("blusher", "CC_BLUSH_"), ("damage", "CC_SKINCOM_"), ("baseDetail", "CC_SUND_"),
-        ("skinDetail1", "CC_LIPSTICK_"), ("skinDetail2", "CC_MOLEFRECK_"), ("bodyOverlay1", "CC_BODY_1_"),
-        ("bodyOverlay2", ""), ("bodyOverlay3", ""),
+        ("blemishes", "CC_SKINBLEM_", "grey"), ("facialHair", "CC_BEARD_", "mask"), ("eyebrow", "CC_EYEBRW_", "mask"), ("aging", "CC_SKINAGE_", "grey"),
+        ("makeup", "CC_MKUP_", "colour"), ("blusher", "CC_BLUSH_", "mask"), ("damage", "CC_SKINCOM_", "grey"), ("baseDetail", "CC_SUND_", "grey"),
+        ("skinDetail1", "CC_LIPSTICK_", "mask"), ("skinDetail2", "CC_MOLEFRECK_", "grey"), ("bodyOverlay1", "CC_BODY_1_", "mask"),
+        ("bodyOverlay2", "", "grey"), ("bodyOverlay3", "", "grey"),
     ];
 
     /// <summary>
@@ -240,7 +243,7 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
     {
         var root = XDocument.Parse(Text(files["facial_overlays.meta"])).Root!;
         var result = new List<object>();
-        foreach (var (category, label) in Overlays)
+        foreach (var (category, label, kind) in Overlays)
         {
             var items = new List<object>();
             int i = 0;
@@ -248,12 +251,12 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
             foreach (var element in root.Element(category)!.Elements())
             {
                 var name = element.Value.Trim().ToLowerInvariant();
-                string? kind = null; bool normal = false, spec = false;
+                bool found = false, normal = false, spec = false;
                 if (files.TryGetValue(name + ".ytd", out var data))
                 {
                     var textures = LoadTextures(data);
                     var diffuse = textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? textures[0];
-                    kind = Classify(diffuse);
+                    found = true;
                     WriteTexture(work, name, diffuse);
                     foreach (var t in textures)
                     {
@@ -262,31 +265,12 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
                     }
                 }
                 var title = label.Length > 0 ? labels.GetValueOrDefault(Hash(label + i)) : null;
-                items.Add(new { name, title = title ?? $"Style {i + 1}", kind, normal, spec });
+                items.Add(new { name, title = title ?? $"Style {i + 1}", kind = found ? kind : null, normal, spec });
                 i++;
             }
             result.Add(new { category, items });
         }
         return result;
-    }
-
-    /// <summary>
-    /// How the engine's skinblend shader treats a texture: "mask" is tinted from a palette, "grey" uses the overlay blend, "colour" is drawn as is.
-    /// </summary>
-    static string Classify(Texture t)
-    {
-        if (t.Format == TextureFormat.D3DFMT_A8) return "colour";
-        int mip = 0; while (mip < t.Levels - 1 && t.Width >> mip > 256) mip++;
-        var px = DDSIO.GetPixels(t, mip);   // BGRA
-        byte maxA = 0; for (int i = 3; i < px.Length; i += 4) maxA = Math.Max(maxA, px[i]);
-        int cut = maxA > 76 ? 76 : Math.Max(1, maxA / 2);
-        List<byte> r = [], g = [], b = [];
-        for (int i = 0; i < px.Length; i += 4) if (px[i + 3] >= cut) { b.Add(px[i]); g.Add(px[i + 1]); r.Add(px[i + 2]); }
-        if (g.Count == 0) return "colour";
-        static double Median(List<byte> l) { l.Sort(); return l[l.Count / 2]; }
-        double Mean(List<byte> l) => l.Average(x => (double)x);
-        if (Mean(g) > 2.2 * Math.Max(Mean(b), 5) && Mean(b) < 20) return "mask";
-        return Math.Abs(Median(r) - 127.5) < 15 && Math.Abs(Median(g) - 127.5) < 15 && Math.Abs(Median(b) - 127.5) < 15 ? "grey" : "colour";
     }
 
     static object ReadTintLists(byte[] meta)

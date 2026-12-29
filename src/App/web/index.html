@@ -1,1 +1,60 @@
 <!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MP Face Creator</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<section id="setup" hidden>
+  <div class="setup-box">
+    <h1>MP Face Creator</h1>
+    <p id="setup-text"></p>
+    <form id="setup-form" hidden>
+      <label for="setup-path">GTA V (Legacy) folder</label>
+      <div class="row"><input id="setup-path" type="text" spellcheck="false" autocomplete="off"><button type="button" id="setup-browse">Browse</button></div>
+      <button class="primary">Read game files</button>
+    </form>
+    <div id="setup-progress" hidden><progress max="1" value="0"></progress><span id="setup-step"></span></div>
+    <p id="setup-error" class="error" role="alert"></p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <div class="file"><strong id="file-name">New face</strong><span id="file-state"></span></div>
+    <div class="segmented" id="mode" role="group" aria-label="Which controls to show"></div>
+    <div class="actions">
+      <button id="undo" title="Undo (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+      <span class="gap"></span>
+      <button id="new">New</button><button id="open" title="Ctrl+O">Open</button><button id="save-new">Save as new</button><button id="save" class="primary" title="Ctrl+S">Save</button>
+    </div>
+  </header>
+  <main>
+    <section class="stage" aria-label="Preview">
+      <canvas id="view" tabindex="0" aria-label="3D face preview. Arrow keys turn it, plus and minus zoom."></canvas>
+      <div class="stage-top"><div class="segmented" id="gender" role="group" aria-label="Character"></div><p id="stage-note"></p></div>
+      <div class="stage-bottom">
+        <div class="segmented" id="camera" role="group" aria-label="Camera"></div>
+        <button id="compare" title="Hold to see the face as it was opened or last saved">Hold to compare</button>
+        <span class="hint">Drag to turn, right-drag to move the light, scroll to zoom</span>
+      </div>
+    </section>
+    <aside>
+      <nav id="tabs" role="tablist" aria-label="Editor sections"></nav>
+      <div id="panel" role="tabpanel"></div>
+    </aside>
+  </main>
+</div>
+
+<dialog id="outfits">
+  <form method="dialog"><h2>Open a Menyoo outfit</h2><button aria-label="Close">Close</button></form>
+  <div class="row"><input id="outfit-search" type="search" placeholder="Search by name or folder" aria-label="Search outfits"><button id="outfit-browse">Browse files</button></div>
+  <ul id="outfit-list"></ul>
+</dialog>
+<dialog id="ask"><form method="dialog"><h2 id="ask-title"></h2><p id="ask-text"></p><input id="ask-input" type="text" autocomplete="off" spellcheck="false"><div class="row end"><button type="button" id="ask-cancel">Cancel</button><button class="primary" id="ask-ok" value="ok"></button></div></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

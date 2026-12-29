@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -50,7 +51,8 @@ static class Program
 sealed class MainWindow : Form, IDialogs
 {
     const string Host = "https://mpface.app";
-    readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(23, 24, 26) };
+    readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(23, 24, 26), Visible = false };
+    readonly Label starting = new() { Dock = DockStyle.Fill, Text = "Starting…", TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.FromArgb(169, 168, 164), Font = new Font("Segoe UI", 11) };
     readonly Backend backend;
 
     public MainWindow(string web, string data, string? game, string? outfits)
@@ -58,13 +60,17 @@ sealed class MainWindow : Form, IDialogs
         Text = "MP Face Creator"; BackColor = Color.FromArgb(23, 24, 26);
         ClientSize = new Size(1360, 860); MinimumSize = new Size(960, 640); StartPosition = FormStartPosition.CenterScreen;
         backend = new Backend(web, data, this, game, outfits);
-        Controls.Add(view);
+        Controls.Add(view); Controls.Add(starting);
+        int dark = 1; _ = DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));   // dark title bar
         Load += async (_, _) => await Start(data);
         FormClosing += (_, e) =>
         {
             if (backend.Dirty && MessageBox.Show(this, "This face has changes you haven't saved. Close anyway?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
         };
     }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     async Task Start(string data)
     {
@@ -88,6 +94,7 @@ sealed class MainWindow : Form, IDialogs
             var reply = await backend.Handle(e.Request.Method, e.Request.Uri[Host.Length..], e.Request.Content);
             e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(reply.Body), reply.Status, reply.Status == 200 ? "OK" : "Error", $"Content-Type: {reply.ContentType}\nCache-Control: no-store");
         };
+        core.NavigationCompleted += (_, _) => { view.Visible = true; starting.Visible = false; };
         core.Navigate(Host + "/");
     }
 

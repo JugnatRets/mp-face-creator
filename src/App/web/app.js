@@ -1,0 +1,381 @@
+import { addonHeads, HEADS, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
+import { release, Renderer } from './renderer.js';
+
+const $ = id => document.getElementById(id);
+const copy = v => JSON.parse(JSON.stringify(v));
+const TABS = ['Parents', 'Features', 'Skin', 'Makeup', 'Hair and eyes', 'Random'];
+const GROUPS = { whi: 'White', bla: 'Black', lat: 'Latin', chi: 'Chinese', pak: 'Pakistani', ara: 'Arab' };   // Rockstar's own codes in the file names
+
+let manifest, renderer, status, palettes = {}, eyeAtlas, thumbs = new Map();
+const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '' };
+const random = { parts: ['shape', 'skin'], gender: 'any', group: 'any', ancestor: false, strength: 0.5 };
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat(9).filter(c => c != null && c !== false));
+  return el;
+}
+
+async function api(path, body) {
+  const reply = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
+  const data = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+}
+
+let toastTimer;
+function toast(text, bad = false) {
+  $('toast').textContent = text; $('toast').className = bad ? 'on bad' : 'on';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').className = ''; }, bad ? 8000 : 4000);
+}
+const attempt = fn => async (...args) => { try { await fn(...args); } catch (e) { toast(e.message, true); } };
+
+// ---------- editing ----------
+
+/** Changes the face and the preview. `done` marks the end of a drag or a single click: that is one undo step. */
+function edit(change, done = true) {
+  change(state.face);
+  show();
+  if (done) commit();
+}
+function commit() {
+  const now = JSON.stringify(state.face);
+  if (now === state.last) return;
+  state.undo.push(state.last); if (state.undo.length > 200) state.undo.shift();
+  state.redo = []; state.last = now; refreshBar();
+}
+function step(from, to) {
+  if (!state[from].length) return;
+  state[to].push(state.last); state.last = state[from].pop(); state.face = JSON.parse(state.last);
+  state.linked = same(state.face); show(); refreshBar(); drawPanel();
+}
+const same = f => f.shape.every((id, i) => id === f.skin[i]);
+const show = () => renderer.show(state.face).catch(e => toast(e.message, true));
+
+function load(face, file) {
+  state.face = face; state.file = file; state.last = state.saved = JSON.stringify(face); state.original = copy(face);
+  state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0];
+  show(); refreshBar(); drawPanel();
+}
+
+let wasDirty = false;
+function refreshBar() {
+  const dirty = state.last !== state.saved, addons = addonHeads(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
+  $('file-name').textContent = state.file?.name ?? 'New face';
+  $('file-state').textContent = dirty ? 'Not saved' : state.file ? 'Saved' : '';
+  $('undo').disabled = !state.undo.length; $('redo').disabled = !state.redo.length;
+  $('stage-note').textContent = [
+    addons.length ? `This face uses add-on head ${addons.join(', ')}. The preview shows ${manifest.parents[0].name} in its place, but saving keeps the number.` : '',
+    issues.length ? `GTA Online’s creator can’t make this face: it has ${issues.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', v => { edit(f => { f.male = v === 'm'; }); drawPanel(); });
+  if (dirty !== wasDirty) { wasDirty = dirty; api('dirty', { dirty }).catch(() => {}); }
+}
+
+function segmented(id, options, value, pick) {
+  $(id).replaceChildren(...options.map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: () => pick(v) }, label)));
+}
+
+// ---------- controls ----------
+
+function slider({ label, value, set, min = 0, max = 1, left, right, note }) {
+  const range = h('input', { type: 'range', min, max, step: 0.01, 'aria-label': label }), number = h('input', { type: 'number', min, max, step: 0.01, 'aria-label': `${label} value` });
+  const paint = v => {
+    range.value = v; const at = x => `${(Math.min(max, Math.max(min, x)) - min) / (max - min) * 100}%`, zero = min < 0 ? 0 : min;
+    range.style.setProperty('--a', at(Math.min(zero, v))); range.style.setProperty('--b', at(Math.max(zero, v)));
+  };
+  const write = v => { number.value = String(Math.round(v * 1000) / 1000); };
+  paint(value); write(value);
+  range.addEventListener('input', () => { const v = +range.value; paint(v); write(v); edit(f => set(f, v), false); });
+  range.addEventListener('change', commit);
+  range.addEventListener('dblclick', () => { if (min < 0) { paint(0); write(0); edit(f => set(f, 0)); } });
+  number.addEventListener('change', () => { const v = Math.min(max, Math.max(min, Number(number.value) || 0)); paint(v); write(v); edit(f => set(f, v)); });
+  return h('div', { class: left ? 'slider' : 'slider plain' }, h('span', {}, label), number,
+    h('div', { class: 'track' }, left && h('span', {}, left), range, left && h('span', {}, right)), note && h('p', { class: 'note', style: 'grid-column:1/-1' }, note));
+}
+
+function pad([title, x, y]) {
+  const X = SLIDERS[x], Y = SLIDERS[y], dot = h('i'), low = s => s.single ? 0 : -1, clamp = (v, s) => Math.round(Math.min(1, Math.max(low(s), v)) * 100) / 100;
+  // A single shape has no opposite, so its pad runs from none at the top to full at the bottom.
+  const place = () => { const f = state.face.features, p = (v, s) => (Math.min(1, Math.max(low(s), v)) - low(s)) / (1 - low(s)) * 100; dot.style.left = p(f[x], X) + '%'; dot.style.top = p(f[y], Y) + '%'; };
+  const move = (vx, vy, done) => { edit(f => { f.features[x] = clamp(vx, X); f.features[y] = clamp(vy, Y); }, done); place(); };
+  const at = e => { const r = area.getBoundingClientRect(), v = (t, s) => low(s) + t * (1 - low(s)); return [v((e.clientX - r.left) / r.width, X), v((e.clientY - r.top) / r.height, Y)]; };
+  const area = h('div', { class: 'pad-area', tabIndex: 0, role: 'group', 'aria-label': `${title}. Arrow keys: left ${X.neg}, right ${X.pos}, up ${Y.neg || 'less'}, down ${Y.pos}.`,
+    onpointerdown: e => { area.setPointerCapture(e.pointerId); move(...at(e), false); },
+    onpointermove: e => { if (area.hasPointerCapture(e.pointerId)) move(...at(e), false); },
+    onpointerup: commit, ondblclick: () => move(0, 0, true),
+    onkeydown: e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d) { e.preventDefault(); move(state.face.features[x] + d[0] * .05, state.face.features[y] + d[1] * .05, true); } } }, dot);
+  place();
+  return h('div', { class: 'pad' }, h('h3', {}, title), h('span', {}, Y.neg || 'None'), area, h('div', { class: 'pad-ends' }, h('span', {}, X.neg), h('span', {}, Y.pos), h('span', {}, X.pos)));
+}
+
+function chips(label, palette, value, set, allowed) {
+  const ids = allowed ?? palettes[palette].map((_, i) => i), box = h('div', { class: 'chips', role: 'group', 'aria-label': label });
+  box.append(...ids.map(i => h('button', { type: 'button', class: 'chip', title: `Colour ${i}`, 'aria-label': `Colour ${i}`, 'aria-pressed': String(i === value), style: `background:${palettes[palette][i]}`,
+    onclick: e => { edit(f => set(f, i)); box.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false'); e.currentTarget.setAttribute('aria-pressed', 'true'); } })));
+  return h('div', { class: 'field' }, h('span', {}, label), box);
+}
+
+function overlay(k) {
+  const info = OVERLAYS[k], items = manifest.overlays[k].items, full = state.mode === 'full', body = h('div', { class: 'group' });
+  const select = h('select', { 'aria-label': info.name, onchange: () => choose(+select.value) }, h('option', { value: NONE }, 'None'), items.map((item, i) => h('option', { value: i }, full ? `${i}  ${item.title}` : item.title)));
+  if (state.face.overlays[k].index !== NONE && !items[state.face.overlays[k].index]) select.append(h('option', { value: state.face.overlays[k].index }, `${state.face.overlays[k].index}  Not in this game version`));
+  const choose = i => { edit(f => { const o = f.overlays[k]; if (i !== NONE && o.opacity === 0) o.opacity = 1; o.index = i; }); draw(); };
+  const turn = d => { const list = [...select.options].map(o => +o.value), at = list.indexOf(state.face.overlays[k].index); choose(list[(at + d + list.length) % list.length]); };
+  const draw = () => {
+    const o = state.face.overlays[k]; select.value = String(o.index); body.replaceChildren();
+    if (o.index === NONE) return;
+    body.append(slider({ label: 'Opacity', value: o.opacity, set: (f, v) => { f.overlays[k].opacity = v; } }));
+    if (!info.tint || (k === 4 && !full)) return;
+    const allowed = full ? null : { 5: manifest.gtaOnline.blush, 8: manifest.gtaOnline.lipstick }[k] ?? manifest.gtaOnline.hair;
+    body.append(chips('Colour', info.tint, o.colour, (f, v) => { f.overlays[k].colour = v; if (!full) f.overlays[k].colour2 = v; }, allowed));
+    if (full) body.append(chips('Second colour, for lighter parts of the texture', info.tint, o.colour2, (f, v) => { f.overlays[k].colour2 = v; }));
+    if (k === 4) body.append(h('p', { class: 'note' }, 'Menyoo saves a colour for makeup too, so you can set it here. The preview shows each style in its own colours.'));
+  };
+  draw();
+  return h('section', { class: 'group' }, h('h3', {}, info.name), h('div', { class: 'stepper' },
+    h('button', { type: 'button', 'aria-label': `Previous ${info.name}`, onclick: () => turn(-1) }, '‹'), select, h('button', { type: 'button', 'aria-label': `Next ${info.name}`, onclick: () => turn(1) }, '›')), body);
+}
+
+// ---------- panels ----------
+
+const parentName = id => manifest.parents[id]?.name ?? `Add-on ${id}`;
+function shot(id) {
+  const c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.head = id;
+  if (thumbs.has(id)) c.getContext('2d').drawImage(thumbs.get(id), 0, 0);
+  return c;
+}
+
+function parentsPanel() {
+  const full = state.mode === 'full', { face } = state;
+  if (!full && (state.slot[1] > 1 || state.slot[0] !== 'shape')) state.slot = ['shape', 0];
+  const [kind, slot] = state.slot, titles = ['Father', 'Mother', 'Third'];
+  const slots = which => h('div', { class: full ? 'slots' : 'slots two' }, titles.slice(0, full ? 3 : 2).map((title, i) => h('button', { type: 'button', class: 'slot', 'aria-pressed': String(kind === which && slot === i),
+    onclick: () => { state.slot = [which, i]; drawPanel(); } }, shot(face[which][i]), h('span', {}, h('small', {}, title), h('span', {}, parentName(face[which][i]))))));
+  const pick = id => { edit(f => { f[kind][slot] = id; if (!full || state.linked) f.shape[slot] = f.skin[slot] = id; }); drawPanel(); };
+  const grid = male => h('div', { class: 'faces' }, manifest.parents.filter(p => male == null || p.male === male).map(p => h('button', { type: 'button', class: 'face', title: full ? `${p.name}, ID ${p.id}` : p.name, 'aria-pressed': String(face[kind][slot] === p.id), onclick: () => pick(p.id) }, shot(p.id), p.name)));
+
+  const mix = (label, key, left, right) => slider({ label, value: face[key], set: (f, v) => { f[key] = v; }, left, right });
+  return [
+    h('section', { class: 'group' }, h('h3', {}, full && !state.linked ? 'Face shape' : 'Parents'), slots('shape'),
+      full && !state.linked && [h('h3', {}, 'Skin'), slots('skin')],
+      full && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.linked, onchange: e => { state.linked = e.target.checked; if (state.linked) edit(f => { f.skin = [...f.shape]; }); state.slot = ['shape', slot]; drawPanel(); } }), 'Use the same parents for skin')),
+    h('section', { class: 'group' }, mix('Resemblance', 'shapeMix', 'Father', 'Mother'), mix('Skin tone', 'skinMix', 'Father', 'Mother'),
+      full && mix('Third parent', 'thirdMix', 'None', 'Only')),
+    h('section', { class: 'group' }, h('header', {}, h('h3', {}, `Choose ${titles[slot].toLowerCase()}${slot === 2 ? ' parent' : ''}${full && !state.linked ? (kind === 'skin' ? ' for skin' : ' for shape') : ''}`),
+      full && h('label', { class: 'check' }, 'Head ID', h('input', { type: 'number', min: 0, max: 255, value: face[kind][slot], style: 'width:64px', onchange: e => pick(Math.min(255, Math.max(0, Math.round(+e.target.value) || 0))) }))),
+      slot === 2 && face.thirdMix === 0 && h('p', { class: 'note' }, 'Raise “Third parent” above zero to see this one.'), full ? grid() : grid(slot === 0)),
+  ];
+}
+
+function featuresPanel() {
+  const { face } = state, one = i => { const s = SLIDERS[i]; return slider({ label: s.name, value: face.features[i], set: (f, v) => { f.features[i] = v; }, min: -1, left: s.neg || ' ', right: s.pos, note: s.note }); };
+  const clear = list => h('button', { type: 'button', onclick: () => { edit(f => list.forEach(i => { f.features[i] = 0; })); drawPanel(); } }, 'Reset');
+  const shuffle = list => h('button', { type: 'button', onclick: () => { edit(f => randomiseSliders(f, list, random.strength)); drawPanel(); } }, 'Shuffle');
+  if (state.mode === 'online') return [h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Features'), h('span', { class: 'row' }, shuffle(SLIDERS.keys().filter(i => i < 19).toArray()), clear([...SLIDERS.keys()]))),
+    h('div', { class: 'pads' }, PADS.filter(p => p[2] != null).map(pad)), PADS.filter(p => p[2] == null).map(p => one(p[1])))];
+  const groups = [...new Set(SLIDERS.map(s => s.group))];
+  return [...groups.map(g => { const list = SLIDERS.map((s, i) => i).filter(i => SLIDERS[i].group === g); return h('section', { class: 'group' }, h('header', {}, h('h3', {}, g), h('span', { class: 'row' }, shuffle(list), clear(list))), list.map(one)); }),
+    h('p', { class: 'note' }, 'Chin dimple and neck have one shape each. Menyoo also lets them go below zero; the preview treats that like the same amount above zero, which hasn’t been checked in the game yet.')];
+}
+
+function hairPanel() {
+  const { face } = state, allowed = state.mode === 'online' ? manifest.gtaOnline.hair : null;
+  const eyes = h('div', { class: 'eyes', role: 'group', 'aria-label': 'Eye colour' }, manifest.eyes.map((name, i) => {
+    const c = h('canvas', { width: 44, height: 44 }); c.getContext('2d').drawImage(eyeAtlas, i % 8 * 64 + 10, (i >> 3) * 64 + 10, 44, 44, 0, 0, 44, 44);
+    return h('button', { type: 'button', class: 'eye', title: `${name}, ID ${i}`, 'aria-label': name, 'aria-pressed': String(i === face.eye), onclick: () => { edit(f => { f.eye = i; }); drawPanel(); } }, c);
+  }));
+  return [
+    h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Eye colour'), h('span', { class: 'note' }, manifest.eyes[face.eye] ?? `ID ${face.eye}`)), eyes), overlay(2), overlay(1),
+    h('section', { class: 'group' }, h('h3', {}, 'Hair colour'), chips('Main colour', 'hair', face.hair, (f, v) => { f.hair = v; }, allowed), chips('Highlights', 'hair', face.hairStreaks, (f, v) => { f.hairStreaks = v; }, allowed),
+      h('p', { class: 'note' }, 'These are saved with the face. The preview doesn’t show hair yet.')),
+  ];
+}
+
+function skinPanel() {
+  const body = state.mode === 'full' ? [10, 11, 12] : [10];
+  return [...[3, 0, 6, 7, 9].map(overlay), h('p', { class: 'note divider' }, 'The options below are on the body, so the preview can’t show them.'), ...body.map(overlay)];
+}
+
+function randomPanel() {
+  const full = state.mode === 'full', set = (k, v) => { random[k] = v; };
+  const part = (id, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: random.parts.includes(id), onchange: e => set('parts', e.target.checked ? [...random.parts, id] : random.parts.filter(p => p !== id)) }), label);
+  const select = (label, key, options) => h('label', { class: 'field' }, h('span', {}, label), h('select', { onchange: e => set(key, e.target.value) }, options.map(([v, t]) => h('option', { value: v, selected: random[key] === v }, t))));
+  const strength = h('input', { type: 'range', min: 0.1, max: 1, step: 0.05, value: random.strength, style: `--a:0%;--b:${(random.strength - .1) / .9 * 100}%`, oninput: e => { set('strength', +e.target.value); e.target.style.setProperty('--b', `${(random.strength - .1) / .9 * 100}%`); } });
+  return [h('section', { class: 'group' }, h('h3', {}, 'Random face'), h('div', { class: 'checks' }, part('shape', 'Face shape'), part('skin', 'Skin'), part('features', 'Features')),
+    full && select('Parents', 'gender', [['any', 'Fathers and mothers'], ['male', 'Fathers only'], ['female', 'Mothers only']]),
+    select('Rockstar’s parent group', 'group', [['any', 'Any'], ...Object.entries(GROUPS)]),
+    full && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: random.ancestor, onchange: e => set('ancestor', e.target.checked) }), 'Mix in a third parent'),
+    h('label', { class: 'field' }, h('span', {}, 'How strong the features get'), strength),
+    h('button', { type: 'button', class: 'primary', disabled: false, onclick: () => {
+      if (!random.parts.length) { toast('Tick at least one thing to randomise.'); return; }
+      edit(f => {
+        if (full) { randomise(f, manifest, random); if (state.linked && random.parts.includes('shape') && random.parts.includes('skin')) f.skin = [...f.shape]; return; }
+        // GTA Online: one father, one mother, the same pair for shape and skin.
+        const pool = m => { const all = manifest.parents.filter(p => p.male === m), some = all.filter(p => random.group === 'any' || p.group === random.group); return some[Math.floor(Math.random() * some.length)].id; };
+        if (random.parts.includes('shape') || random.parts.includes('skin')) { f.shape = [pool(true), pool(false), f.shape[2]]; f.skin = [...f.shape]; f.thirdMix = 0; }
+        if (random.parts.includes('shape')) f.shapeMix = Math.round(Math.random() * 100) / 100;
+        if (random.parts.includes('skin')) f.skinMix = Math.round(Math.random() * 100) / 100;
+        if (random.parts.includes('features')) randomiseSliders(f, SLIDERS.map((_, i) => i).slice(0, 19), random.strength);
+      });
+    } }, 'Make a random face'), h('p', { class: 'note' }, 'Undo brings the last one back.'))];
+}
+
+const PANELS = [parentsPanel, featuresPanel, skinPanel, () => [4, 5, 8].map(overlay), hairPanel, randomPanel];
+let drawnTab = -1;
+function drawPanel() {
+  const top = drawnTab === state.tab ? $('panel').scrollTop : 0, focused = document.activeElement?.closest('#panel') ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.title : null;
+  $('panel').replaceChildren(...PANELS[state.tab]().flat(9).filter(Boolean));
+  $('panel').scrollTop = top; drawnTab = state.tab;
+  if (focused) [...$('panel').querySelectorAll('button, input, select')].find(e => (e.getAttribute('aria-label') ?? e.title) === focused)?.focus({ preventScroll: true });
+  $('tabs').replaceChildren(...TABS.map((t, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(i === state.tab), onclick: () => { state.tab = i; drawPanel(); } }, t)));
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  segmented('mode', [['online', 'GTA Online'], ['full', 'Full']], mode, setMode);
+  refreshBar(); drawPanel();
+}
+
+// ---------- files ----------
+
+function ask(title, text, ok, value) {
+  $('ask-title').textContent = title; $('ask-text').textContent = text; $('ask-ok').textContent = ok; $('ask-input').hidden = value == null; $('ask-input').value = value ?? '';
+  $('ask').returnValue = ''; $('ask').showModal(); if (value != null) $('ask-input').select();
+  return new Promise(done => $('ask').addEventListener('close', () => done($('ask').returnValue === 'ok' ? (value == null ? true : $('ask-input').value) : null), { once: true }));
+}
+const mayDiscard = async () => state.last === state.saved || await ask('Discard this face?', 'It has changes you haven’t saved.', 'Discard');
+
+let outfits = [];
+const openList = attempt(async () => {
+  if (!await mayDiscard()) return;
+  $('outfits').showModal(); $('outfit-search').value = ''; $('outfit-browse').hidden = !status.desktop;
+  $('outfit-list').replaceChildren(h('li', { class: 'note' }, 'Reading outfits…'));
+  outfits = await api('outfits'); listOutfits();
+});
+function listOutfits() {
+  const words = $('outfit-search').value.toLowerCase().split(/\s+/).filter(Boolean), found = outfits.filter(o => words.every(w => o.path.toLowerCase().includes(w)));
+  $('outfit-list').replaceChildren(...found.map(o => h('li', {}, h('button', { type: 'button', onclick: attempt(async () => { opened(await api('outfit/open', { path: o.path })); }) }, o.name,
+    h('small', {}, [o.folder, o.male ? 'Male' : 'Female', o.addon ? 'add-on head' : ''].filter(Boolean).join(', '))))));
+  if (!found.length) $('outfit-list').append(h('li', { class: 'note' }, outfits.length ? 'No outfit matches that search.' : 'No outfits with an MP face were found in menyooStuff\\Outfit.'));
+}
+function opened(o) { if (o.cancelled) return; $('outfits').close(); load(o.face, { path: o.path, name: o.name }); }
+
+function stored(file, text) { state.file = file; state.saved = state.last; state.original = copy(state.face); refreshBar(); toast(text); }
+const save = attempt(async () => {
+  if (!state.file) return saveNew();
+  const file = await api('outfit/save', { path: state.file.path, face: state.face });
+  stored(file, `Saved the face into ${file.name}. The first version is kept as ${file.name}.xml.bak.`);
+});
+const saveNew = attempt(async () => {
+  let name = state.file ? `${state.file.name} copy` : 'New face';
+  if (!status.desktop) { name = await ask('Save as a new outfit', state.file ? `It keeps the clothes from ${state.file.name}.` : 'It goes into Menyoo’s outfit folder. It holds the face only, no clothes.', 'Save', name); if (name == null) return; }
+  const file = await api('outfit/new', { name, face: state.face, from: state.file?.path });
+  if (!file.cancelled) stored(file, `Saved ${file.name}. Load it in Menyoo’s outfit menu.`);
+});
+
+// ---------- preview ----------
+
+const VIEWS = { front: 0, angle: -0.65, side: -Math.PI / 2 };
+function setView(name) {
+  Object.assign(renderer.camera, { yaw: VIEWS[name], pitch: 0, zoom: 1 }); renderer.draw(); cameraBar(name);
+}
+const cameraBar = now => segmented('camera', [['front', 'Front'], ['angle', 'Angle'], ['side', 'Side']], now, setView);
+function setupStage() {
+  const view = $('view'); let drag = null;
+  const turn = (dx, dy) => { const c = renderer.camera; c.yaw -= dx; c.pitch = Math.min(1.2, Math.max(-1.2, c.pitch + dy)); cameraBar(null); renderer.draw(); };
+  const zoom = k => { renderer.camera.zoom = Math.min(4, Math.max(.7, renderer.camera.zoom * k)); renderer.draw(); };
+  view.addEventListener('contextmenu', e => e.preventDefault());
+  view.addEventListener('pointerdown', e => { view.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, light: e.button === 2 }; });
+  view.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) * .008, dy = (e.clientY - drag.y) * .008; drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.light) { renderer.light.yaw += dx; renderer.light.pitch = Math.min(1.4, Math.max(-.6, renderer.light.pitch - dy)); renderer.draw(); } else turn(dx, dy);
+  });
+  for (const end of ['pointerup', 'pointercancel']) view.addEventListener(end, () => { drag = null; });
+  view.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0012)); }, { passive: false });
+  view.addEventListener('dblclick', () => { renderer.light = { yaw: -0.6, pitch: 0.55 }; setView('front'); });
+  view.addEventListener('keydown', e => {
+    const d = { ArrowLeft: [-.1, 0], ArrowRight: [.1, 0], ArrowUp: [0, -.1], ArrowDown: [0, .1] }[e.key];
+    if (d) turn(...d); else if (e.key === '+' || e.key === '=') zoom(1.1); else if (e.key === '-') zoom(.9); else return;
+    e.preventDefault();
+  });
+  const compare = $('compare'), hold = on => { renderer.show(on ? state.original : state.face).catch(e => toast(e.message, true)); };
+  compare.addEventListener('pointerdown', () => hold(true)); for (const end of ['pointerup', 'pointerleave', 'blur']) compare.addEventListener(end, () => hold(false));
+  compare.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat) hold(true); }); compare.addEventListener('keyup', () => hold(false));
+  cameraBar('front');
+}
+
+/** Pictures of the 46 parents, drawn from the game's files a few at a time so the page stays responsive. */
+async function drawThumbs(mesh) {
+  const maker = new Renderer(document.createElement('canvas'), manifest, mesh, 512), blank = newFace();
+  blank.overlays.forEach(o => { o.index = NONE; });
+  for (let id = 0; id < HEADS; id++) {
+    const picture = await maker.picture({ ...blank, shape: [id, id, id], skin: [id, id, id] }, 96);
+    thumbs.set(id, picture);
+    document.querySelectorAll(`canvas[data-head="${id}"]`).forEach(c => c.getContext('2d').drawImage(picture, 0, 0));
+    if (id % 4 === 3) await new Promise(r => setTimeout(r));
+  }
+  release(maker);
+}
+
+/** Swatch colours: each palette row runs from dark to light, so take a point in its upper middle. */
+async function readPalette(name) {
+  const { dds } = await renderer.texture(name), { width, height, data } = dds.mips[0], x = Math.round(width * .62);
+  return Array.from({ length: height }, (_, y) => { const i = (y * width + x) * 4; return `rgb(${data[i]} ${data[i + 1]} ${data[i + 2]})`; });
+}
+
+// ---------- start ----------
+
+async function start() {
+  $('setup').hidden = true; $('app').hidden = false;
+  const read = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not read ${url}.`); return r; };
+  const [m, buffer] = await Promise.all([read('/cache/manifest.json').then(r => r.json()), read('/cache/mesh.bin').then(r => r.arrayBuffer())]);
+  manifest = m; const mesh = loadMesh(buffer, manifest.mesh);
+  renderer = new Renderer($('view'), manifest, mesh);
+  palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
+  setupStage();
+  $('undo').onclick = () => step('undo', 'redo'); $('redo').onclick = () => step('redo', 'undo'); $('save').onclick = save; $('save-new').onclick = saveNew; $('open').onclick = openList;
+  $('ask-cancel').onclick = () => $('ask').close();
+  $('new').onclick = async () => { if (await mayDiscard()) load(newFace(state.face.male), null); };
+  $('outfit-search').oninput = listOutfits; $('outfit-browse').onclick = attempt(async () => opened(await api('outfit/browse', {})));
+  addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]')) return;
+    const key = e.key.toLowerCase(), act = key === 'z' ? (e.shiftKey ? $('redo') : $('undo')) : key === 'y' ? $('redo') : key === 's' ? $('save') : key === 'o' ? $('open') : null;
+    if (act) { e.preventDefault(); document.activeElement?.blur?.(); act.click(); }
+  });
+  load(newFace(), null); setMode('full');
+  await drawThumbs(mesh);
+}
+
+async function setup() {
+  status = await api('status');
+  if (status.ready) return start();
+  const form = $('setup-form'), draw = () => {
+    form.hidden = status.working; $('setup-progress').hidden = !status.working; $('setup-error').textContent = status.error ?? '';
+    $('setup-text').textContent = status.gameFound ? 'Faces are built from your own GTA V files. Reading them takes a few seconds and changes nothing in the game folder.' : 'GTA V wasn’t found automatically. Choose the folder that has GTA5.exe in it. The Enhanced edition isn’t supported.';
+    document.querySelector('#setup-progress progress').value = status.fraction; $('setup-step').textContent = status.step;
+  };
+  const run = async () => {
+    try {
+      if ($('setup-path').value !== (status.gameDir ?? '')) status = await api('game', { path: $('setup-path').value });
+      status = await api('extract', {}); draw();
+      while (status.working) { await new Promise(r => setTimeout(r, 150)); status = await api('status'); draw(); }
+      if (status.ready) await start();
+    } catch (e) { status.error = e.message; status.working = false; $('app').hidden = true; $('setup').hidden = false; draw(); }
+  };
+  $('setup').hidden = false; $('setup-path').value = status.gameDir ?? ''; $('setup-browse').hidden = !status.desktop;
+  $('setup-browse').onclick = attempt(async () => { status = await api('game/browse', {}); $('setup-path').value = status.gameDir ?? ''; draw(); });
+  form.onsubmit = e => { e.preventDefault(); run(); };
+  draw();
+  if (status.gameFound && !status.error) run();
+}
+
+setup().catch(e => { $('app').hidden = true; $('setup').hidden = false; $('setup-text').textContent = 'The app couldn’t start.'; $('setup-error').textContent = e.message; });
