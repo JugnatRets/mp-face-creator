@@ -1,6 +1,7 @@
 // Draws the face. First it builds the skin the way the game's skinblend shader does, then it lights the head.
 import { buildShape, EYE_RECT, NONE, OVERLAY_DRAW_ORDER, OVERLAYS } from './face.js';
 import { parseDds } from './dds.js';
+import { parseHair } from './hair.js';
 
 const FULLSCREEN = `#version 300 es
 out vec2 uv; void main(){ uv = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(uv*2.-1., 0., 1.); }`;
@@ -57,6 +58,37 @@ void main(){
   float fade = smoothstep(.503, .56, height);   // the mesh ends at the collar; let it fade instead of cutting off
   o = vec4(pow(clamp(c,0.,1.), vec3(1./2.2))*fade, fade); }`;
 
+const HAIR_VS = `#version 300 es
+layout(location=0) in vec3 position; layout(location=1) in vec3 normal; layout(location=2) in vec2 coord;
+uniform mat4 projection, view; out vec3 P, N; out vec2 uv; out float height;
+void main(){ vec4 p = view*vec4(position,1.); P = p.xyz; N = mat3(view)*normal; uv = coord; height = position.z; gl_Position = projection*p; }`;
+
+// The game cuts hair out at half opacity. `soft` draws the finer edges in a second pass, blended over what is already there.
+const HAIR_FS = `#version 300 es
+precision highp float; in vec3 P, N; in vec2 uv; in float height; out vec4 o;
+uniform sampler2D diffuse, bump, palette; uniform vec3 key; uniform vec2 tint, fade; uniform float bumpiness, bias; uniform bool mask, soft; uniform int kind;
+float strand(vec3 t, vec3 l, vec3 v, float power){ float d = dot(t, normalize(l+v)); return pow(sqrt(max(1.-d*d, 0.)), power); }
+void main(){
+  vec4 t = texture(diffuse,uv); float a = t.a*clamp(1.+bias, 0., 1.);
+  float solid = kind == 1 ? .98 : .5;   // 0 = solid, 1 = blended, 2 = cut out
+  if (kind == 0 ? soft : soft ? a >= solid || a < (kind == 1 ? .01 : .06) : a < solid) discard;
+  // psPaletteBlend, as on brows and beards. Painted hair keeps its own colours.
+  vec3 c = mask ? mix(texture(palette, vec2(t.g, (tint.x+.5)/64.)).rgb, texture(palette, vec2(t.g, (tint.y+.5)/64.)).rgb, t.r) : t.rgb;
+  c = pow(c, vec3(2.2));
+  vec3 n = normalize(N), v = normalize(-P), dx = dFdx(P), dy = dFdy(P); vec2 ux = dFdx(uv), uy = dFdy(uv);
+  vec3 px = cross(dy, n), py = cross(n, dx), T = px*ux.x + py*uy.x, B = px*ux.y + py*uy.y;
+  float s = inversesqrt(max(max(dot(T,T), dot(B,B)), 1e-20)); T *= s; B *= s;
+  vec2 m = (texture(bump,uv).rg*2.-1.)*bumpiness; n = normalize(n + (T*m.x + B*m.y)*.7);
+  vec3 along = normalize(B + n*(t.g-.35)*.5 + 1e-5);   // strands run down the texture
+  vec3 k = normalize(key), fill = normalize(vec3(-k.x*1.2, .1, .75)), rim = normalize(vec3(-k.x*.8, .5, -.9));
+  #define LIT(l) clamp((dot(n,l)+.35)/1.35, 0., 1.)
+  vec3 light = vec3(1.,.965,.92)*1.12*LIT(k) + vec3(.62,.74,.9)*.3*LIT(fill) + mix(vec3(.1,.09,.085), vec3(.25,.27,.31), n.y*.5+.5);
+  vec3 r = c*light;
+  r += (vec3(1.,.97,.93)*.05 + c*.5)*strand(along,k,v,40.)*LIT(k)*.5 + c*.35*strand(along,k,v,10.)*LIT(k) + vec3(.7,.8,1.)*.018*strand(along,fill,v,24.)*LIT(fill);
+  r += vec3(.75,.85,1.)*.05*pow(1.-abs(dot(n,v)), 3.)*max(dot(n,rim)+.4, 0.);
+  float f = smoothstep(fade.x, fade.y, height)*(!soft ? 1. : kind == 1 ? a : smoothstep(.06, .5, a));
+  o = vec4(pow(clamp(r,0.,1.), vec3(1./2.2))*f, f); }`;
+
 export class Renderer {
   constructor(canvas, manifest, mesh, skinSize = 1024) {
     this.size = skinSize;
@@ -69,6 +101,7 @@ export class Renderer {
     this.programs = {};
     for (const [name, fs] of Object.entries(PASSES)) this.programs[name] = this.program(FULLSCREEN, fs);
     this.head = this.program(HEAD_VS, HEAD_FS);
+    this.hairProgram = this.program(HAIR_VS, HAIR_FS); this.hairs = new Map(); this.hair = null;
     this.textures = new Map(); this.skin = this.target(); this.bump = this.target(); this.spec = this.target();
     this.empty = gl.createVertexArray(); this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -118,18 +151,49 @@ export class Renderer {
     const pack = name.startsWith('heads/'), reply = await fetch(pack ? `/${name}` : `/cache/tex/${name}.dds`);
     if (!reply.ok && pack && name.includes('_normal.dds')) return this.texture('normal_00');   // some add-on heads have no surface detail of their own
     if (!reply.ok) throw new Error(`Missing texture ${name}`);
-    const dds = parseDds(await reply.arrayBuffer()), gl = this.gl, texture = gl.createTexture(), point = name.endsWith('_tint');
+    return this.upload(await reply.arrayBuffer(), name.endsWith('_tint'));
+  }
+
+  upload(buffer, point = false, wrap = this.gl.CLAMP_TO_EDGE) {
+    const dds = parseDds(buffer), gl = this.gl, texture = gl.createTexture(), shrink = !point && !dds.compressed && dds.mips.length === 1 && dds.width > 4;
     gl.bindTexture(gl.TEXTURE_2D, texture);
     dds.mips.forEach((m, l) => {
       if (dds.compressed) gl.compressedTexImage2D(gl.TEXTURE_2D, l, dds.compressed === 'dxt1' ? this.s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT : this.s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT, m.width, m.height, 0, m.data);
       else gl.texImage2D(gl.TEXTURE_2D, l, gl.RGBA8, m.width, m.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, m.data);
     });
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, dds.mips.length - 1);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, point ? gl.NEAREST : dds.mips.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (shrink) gl.generateMipmap(gl.TEXTURE_2D); else gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, dds.mips.length - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, point ? gl.NEAREST : shrink || dds.mips.length > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, point ? gl.NEAREST : gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    if (this.aniso && !point) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
     return { texture, dds };
   }
+
+  /** Loads a hairstyle. The last few stay in memory, so going back to one is instant. */
+  loadHair(url) {
+    if (!this.hairs.has(url)) {
+      this.hairs.set(url, this.readHair(url)); this.hairs.get(url).catch(() => this.hairs.delete(url));
+      for (const old of this.hairs.keys()) { if (this.hairs.size <= 6) break; if (old !== url && old !== this.hairUrl) this.dropHair(old); }
+    }
+    return this.hairs.get(url);
+  }
+
+  async readHair(url) {
+    const reply = await fetch(url);
+    if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? 'That hairstyle couldn’t be read.');
+    const { parts, textures } = parseHair(await reply.arrayBuffer()), gl = this.gl, buffers = [];
+    const loaded = textures.map(t => ({ mask: t.mask, texture: this.upload(t.dds, false, gl.REPEAT).texture }));
+    const buffer = (target, data) => { const b = gl.createBuffer(); buffers.push(b); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); };
+    const drawn = parts.map(p => {
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao); buffer(gl.ARRAY_BUFFER, p.points);
+      [[3, 0], [3, 12], [2, 24]].forEach(([size, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 0, at * p.vertices); });
+      buffer(gl.ELEMENT_ARRAY_BUFFER, p.order); gl.bindVertexArray(null);
+      return { vao, count: p.indices, diffuse: loaded[p.diffuse], bump: loaded[p.bump], bias: Math.min(0, p.bias), bumpiness: p.bumpiness, kind: { solid: 0, blend: 1 }[p.kind] ?? 2 };
+    }).filter(p => p.diffuse);
+    return { parts: drawn, free: () => { buffers.forEach(b => gl.deleteBuffer(b)); drawn.forEach(p => gl.deleteVertexArray(p.vao)); loaded.forEach(t => gl.deleteTexture(t.texture)); } };
+  }
+
+  dropHair(url) { this.hairs.get(url)?.then(h => h.free(), () => {}); this.hairs.delete(url); }
 
   /** Reads a texture back as a canvas, for use in the page. */
   async image(name) {
@@ -158,6 +222,8 @@ export class Renderer {
   /** Updates the picture. Shape changes show at once; skin changes wait until their textures are loaded, keeping the old skin until then. */
   async show(face) {
     this.setShape(face);
+    const hair = this.mesh.hair.url(face.style ?? 0, face.styleTexture ?? 0, face.male);
+    this.tint = [face.hair, face.hairStreaks]; this.wantHair(hair, face.male);
     const turn = ++this.turn, { skins, bumps } = this.sources(face), skinKey = JSON.stringify([skins, bumps, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays]);
     if (skinKey !== this.skinKey) {
       const textures = await this.gather(face);
@@ -165,6 +231,17 @@ export class Renderer {
       this.compose(face, textures); this.skinKey = skinKey;
     }
     this.ready = true; this.draw();
+  }
+
+  /** Switches to another hairstyle once it is loaded, keeping the old one until then. */
+  async wantHair(url, male) {
+    if (url === this.wanted) return;
+    this.wanted = url;
+    if (!url || male !== this.hairMale) { this.hair = null; this.hairUrl = null; }
+    this.hairMale = male; this.onHair?.('');
+    if (!url) return;
+    try { const hair = await this.loadHair(url); if (url === this.wanted) { this.hair = hair; this.hairUrl = url; this.draw(); } }
+    catch (e) { if (url === this.wanted) { this.hair = null; this.hairUrl = null; this.wanted = null; this.onHair?.(e.message); this.draw(); } }
   }
 
   setShape(face) {
@@ -189,7 +266,7 @@ export class Renderer {
   }
 
   compose(face, t) {
-    const gl = this.gl, { skins, bumps } = this.sources(face);
+    const gl = this.gl, { skins, bumps } = this.sources(face); this.palette = t.hair_tint;
     this.run(this.skin, 'parents', skins.map(s => t[s]), [face.skinMix, face.thirdMix, 0, 0]);
     this.run(this.bump, 'parents', bumps.map(s => t[s]), [face.shapeMix, face.thirdMix, 0, 0]);
     this.run(this.spec, 'copy', [t.spec]);
@@ -226,17 +303,44 @@ export class Renderer {
     gl.useProgram(id);
     // Portrait lens: a long way off with a narrow view. Tall windows zoom out so the ears stay in frame.
     const distance = 1.5 / camera.zoom, f = 7.4 * Math.min(1, w / h / 0.72), near = 0.05, far = 10;
-    gl.uniformMatrix4fv(at.projection, false, [f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
-    gl.uniformMatrix4fv(at.view, false, viewMatrix(camera.yaw, camera.pitch, distance, [0, -0.045, 0.672 + (camera.lift || 0)]));
+    const projection = [f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+    const view = viewMatrix(camera.yaw, camera.pitch, distance, [0, -0.045, 0.672 + (camera.lift || 0)]);
+    gl.uniformMatrix4fv(at.projection, false, projection); gl.uniformMatrix4fv(at.view, false, view);
     const l = this.light; gl.uniform3f(at.key, Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), Math.cos(l.yaw) * Math.cos(l.pitch));
     gl.uniform4fv(at.eyeRect, EYE_RECT);
     [['skin', this.skin], ['bump', this.bump], ['spec', this.spec]].forEach(([name, target], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, target.front.texture); gl.uniform1i(at[name], i); });
     gl.bindVertexArray(this.vao); gl.drawElements(gl.TRIANGLES, this.mesh.indices.length, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null);
+    if (this.hair && this.palette) this.paintHair(projection, view);
+  }
+
+  paintHair(projection, view) {
+    const gl = this.gl, { id, at } = this.hairProgram, l = this.light, flat = this.flat(), colour = v => Math.min(63, Math.max(0, v ?? 0)), bind = (slot, texture) => { gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, texture); };
+    gl.useProgram(id); gl.uniformMatrix4fv(at.projection, false, projection); gl.uniformMatrix4fv(at.view, false, view);
+    gl.uniform3f(at.key, Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), Math.cos(l.yaw) * Math.cos(l.pitch));
+    gl.uniform2f(at.tint, colour(this.tint?.[0]), colour(this.tint?.[1])); gl.uniform2f(at.fade, .4, .5);
+    gl.uniform1i(at.diffuse, 0); gl.uniform1i(at.bump, 1); gl.uniform1i(at.palette, 2); bind(2, this.palette);
+    gl.enable(gl.CULL_FACE);   // like the game: strands that show from both sides are in the mesh twice
+    for (const soft of [false, true]) {
+      gl.uniform1i(at.soft, soft); gl.depthMask(!soft);
+      if (soft) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+      for (const p of this.hair.parts) {
+        bind(0, p.diffuse.texture); bind(1, p.bump?.texture ?? flat); gl.uniform1i(at.kind, p.kind); gl.uniform1i(at.mask, p.diffuse.mask); gl.uniform1f(at.bias, p.bias); gl.uniform1f(at.bumpiness, p.bumpiness);
+        gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+    gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+  }
+
+  /** A surface map without any bumps. */
+  flat() {
+    const gl = this.gl;
+    if (!this.plain) { this.plain = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.plain); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255, 255])); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); }
+    return this.plain;
   }
 
   /** Draws a face off screen and returns it as a canvas. Overwrites the current face, so use a renderer made for this. */
-  async picture(face, size) {
-    const textures = await this.gather(face), gl = this.gl, big = size * 2;
+  async picture(face, size, view = { yaw: -0.32, pitch: 0.02, zoom: 1.75, lift: 0.022 }) {
+    const key = JSON.stringify(face), textures = key === this.pictured ? null : await this.gather(face), gl = this.gl, big = size * 2;
     if (!this.small || this.small.size !== big) {
       const fbo = gl.createFramebuffer(), colour = gl.createRenderbuffer(), depth = gl.createRenderbuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -244,8 +348,8 @@ export class Renderer {
       gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, big, big); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
       this.small = { fbo, size: big };
     }
-    this.setShape(face); this.compose(face, textures);
-    this.paint(this.small.fbo, big, big, { yaw: -0.32, pitch: 0.02, zoom: 1.75, lift: 0.022 });
+    if (textures) { this.setShape(face); this.compose(face, textures); this.pictured = key; }
+    this.paint(this.small.fbo, big, big, view);
     const px = new Uint8ClampedArray(big * big * 4); gl.readPixels(0, 0, big, big, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const raw = new OffscreenCanvas(big, big), rows = new ImageData(big, big);
     for (let y = 0; y < big; y++) rows.data.set(px.subarray(y * big * 4, (y + 1) * big * 4), (big - 1 - y) * big * 4);

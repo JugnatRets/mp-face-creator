@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace MpFaceCreator;
 
@@ -21,6 +22,7 @@ public sealed class Backend
     readonly string? outfitOverride;
     readonly IDialogs? dialogs;
     readonly HeadLibrary heads;
+    readonly HairLibrary hair;
     readonly object gate = new();
     string? gameDir, error;
     string step = ""; double fraction; bool working;
@@ -37,6 +39,7 @@ public sealed class Backend
         settingsPath = Path.Combine(this.dataDir, "settings.json");
         Directory.CreateDirectory(this.dataDir);
         heads = new HeadLibrary(this.dataDir, CacheDir);
+        hair = new HairLibrary(this.dataDir);
         gameDir = GameExtractor.IsGameFolder(gameOverride) ? gameOverride : LoadGameDir() ?? GameLocator.Find();
     }
 
@@ -46,6 +49,7 @@ public sealed class Backend
         {
             var uri = new Uri("http://app" + pathAndQuery);
             var path = Uri.UnescapeDataString(uri.AbsolutePath);
+            if (path.StartsWith("/hair/") && method == "GET") return await Task.Run(() => HairFile(path, uri.Query));
             if (!path.StartsWith("/api/"))
                 return method != "GET" ? Error(405, "Not allowed.")
                     : path.StartsWith("/cache/") ? ServeFile(CacheDir, path[7..]) : path.StartsWith("/heads/") ? ServeFile(heads.CacheDir, path[7..]) : ServeFile(webDir, path == "/" ? "index.html" : path[1..]);
@@ -81,6 +85,8 @@ public sealed class Backend
                     var folders = dialogs?.PickHeadPacks(PacksFolder()) ?? [Path.GetFullPath(Arg("path"))];
                     if (folders.Length > 0) heads.Add(folders, ReadyGame());
                     return Ok(heads.View());
+                case ("GET", "/api/hair"): return Ok(hair.View());
+                case ("POST", "/api/hair/refresh"): hair.Refresh(ReadyGame()); return Ok(hair.View());
                 case ("GET", "/api/outfits"): return Ok(await Task.Run(ListOutfits));
                 case ("POST", "/api/outfit/open"): return Ok(Open(Resolve(Arg("path"))));
                 case ("POST", "/api/outfit/browse"):
@@ -189,6 +195,15 @@ public sealed class Backend
     }
 
     static bool Inside(string root, string full) => full.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>/hair/m/31/0?max=512 is texture 0 of male hair 31, with textures up to 512 pixels.</summary>
+    Reply HairFile(string path, string query)
+    {
+        var m = Regex.Match(path, @"^/hair/([mf])/(\d{1,5})/(\d{1,3})$"); var max = Regex.Match(query, @"[?&]max=(\d{2,4})(&|$)");
+        if (!m.Success) return Error(404, "Not found.");
+        var data = hair.Read(m.Groups[1].Value == "m", int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), max.Success ? int.Parse(max.Groups[1].Value) : 2048);
+        return data == null ? Error(404, "That hair slot is empty.") : new Reply(200, "application/octet-stream", data);
+    }
 
     static Reply ServeFile(string root, string relative)
     {

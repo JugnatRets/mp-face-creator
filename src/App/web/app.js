@@ -1,4 +1,5 @@
 import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
+import { Hair } from './hair.js';
 import { release, Renderer } from './renderer.js';
 
 const $ = id => document.getElementById(id);
@@ -8,6 +9,7 @@ const GROUPS = { whi: 'White', bla: 'Black', lat: 'Latin', chi: 'Chinese', pak: 
 
 let manifest, renderer, mesh, status, palettes = {}, eyeAtlas, thumbs = new Map();
 const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '' };
+const NO_HAIR = { ready: false, busy: false, stamp: '', unreadable: [], male: [], female: [] };
 const random = { parts: ['shape', 'skin'], gender: 'any', group: 'any', ancestor: false, strength: 0.5 };
 
 function h(tag, props = {}, ...children) {
@@ -61,22 +63,42 @@ const show = () => renderer.show(state.face).catch(e => toast(e.message, true));
 
 function load(face, file) {
   state.face = face; state.file = file; state.last = state.saved = JSON.stringify(face); state.original = copy(face);
-  state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0];
+  state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0]; state.styles = {}; state.hairPack = null;
   show(); refreshBar(); drawPanel(); drawThumbs();
 }
 
 let wasDirty = false;
 function refreshBar() {
   const dirty = state.last !== state.saved, missing = mesh.heads.missing(state.face), issues = state.mode === 'online' ? onlineIssues(state.face, manifest) : [];
+  if (state.mode === 'online' && mesh.hair.find(state.face.style ?? 0, state.face.male)?.set.stock === false) issues.push('add-on hair');
   $('file-name').textContent = state.file?.name ?? 'New face';
   $('file-state').textContent = dirty ? 'Not saved' : state.file ? 'Saved' : '';
   $('undo').disabled = !state.undo.length; $('redo').disabled = !state.redo.length;
   $('stage-note').textContent = [
     missing.length ? `${mesh.heads.view.enabled ? `No head pack that’s switched on has ${state.face.male ? 'male' : 'female'} head ${missing.join(' or ')}` : `This face uses add-on ${missing.length > 1 ? 'heads' : 'head'} ${listed(missing)}, and add-on heads are off in Settings`}. The preview shows ${manifest.parents[0].name} instead, but saving keeps the number.` : '',
+    hairNote(state.face),
     issues.length ? `GTA Online’s creator can’t make this face: it has ${issues.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
-  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', v => { edit(f => { f.male = v === 'm'; }); drawPanel(); drawThumbs(); });
+  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', setGender);
   if (dirty !== wasDirty) { wasDirty = dirty; api('dirty', { dirty }).catch(() => {}); }
+}
+
+/** Hair numbers mean different styles for men and women, so each keeps its own while switching back and forth. */
+function setGender(v) {
+  edit(f => {
+    if (f.male === (v === 'm')) return;
+    state.styles[f.male ? 'm' : 'f'] = [f.style, f.styleTexture]; f.male = v === 'm';
+    [f.style, f.styleTexture] = state.styles[v] ?? [f.style == null ? null : 0, 0];
+  });
+  state.hairPack = null; drawPanel(); drawThumbs();
+}
+
+/** Why the preview shows no hair for this face, if there is a reason. */
+function hairNote({ style, male }) {
+  if (style == null || !mesh.hair.view.ready) return '';
+  const found = mesh.hair.find(style, male), count = mesh.hair.count(male);
+  if (!found) return style < 0 ? '' : `Your game has no hair ${style}: with the packs it loads now, ${male ? 'male' : 'female'} hair ends at ${count - 1}. The preview shows none, but saving keeps the number.`;
+  return found.textures ? '' : `Hair ${style} is an empty slot in ${found.set.pack}, so there is nothing to show.`;
 }
 
 function segmented(id, options, value, pick) {
@@ -189,16 +211,37 @@ function featuresPanel() {
   return [...groups.map(g => { const list = SLIDERS.map((s, i) => i).filter(i => SLIDERS[i].group === g); return h('section', { class: 'group' }, h('header', {}, h('h3', {}, g), h('span', { class: 'row' }, shuffle(list), clear(list))), list.map(one)); })];
 }
 
+/** Rockstar's names, for the styles whose name in the game's text table is known to match. The rest go by number. */
+const hairTitle = (id, male) => (id < 16 ? manifest.hair?.[male ? 'male' : 'female'][id] : null) ?? `Hair ${id}`;
+
+function hairPicker() {
+  const { face } = state, { male } = face, { view } = mesh.hair, id = face.style ?? 0, found = mesh.hair.find(id, male), online = state.mode === 'online';
+  const head = h('header', {}, h('h3', {}, 'Hairstyle'), !online && h('label', { class: 'check' }, 'Hair ID', h('input', { type: 'number', min: 0, max: 65535, value: id, style: 'width:72px', onchange: e => { state.hairPack = null; choose(Math.min(65535, Math.max(0, Math.round(+e.target.value) || 0))); } })));
+  if (!view.ready) return h('section', { class: 'group' }, head, view.error ? h('p', { class: 'error' }, view.error) : h('p', { class: 'note' }, view.busy ? 'Reading your hair packs…' : 'The hair list isn’t ready yet.'));
+  const choose = (style, texture = 0) => { edit(f => { f.style = style; f.styleTexture = texture; }); drawPanel(); };
+  const groups = mesh.hair.groups(male).filter(([pack]) => !online || pack === ''), size = sets => sets.reduce((n, s) => n + s.styles.filter(Boolean).length, 0);
+  const home = found && (found.set.stock ? '' : found.set.pack), shown = state.hairPack ?? home ?? '', sets = groups.find(([pack]) => pack === shown)?.[1] ?? groups[0]?.[1] ?? [];
+  const styles = sets.flatMap(s => s.styles.map((n, i) => n ? s.start + i : -1)).filter(i => i >= 0);
+  const grid = h('div', { class: 'faces hairs', tabIndex: -1 }, styles.map(i => h('button', { type: 'button', class: 'face', title: online ? hairTitle(i, male) : `${hairTitle(i, male)}, ID ${i}`, 'aria-label': hairTitle(i, male), 'aria-pressed': String(i === id), onclick: () => choose(i) }, hairShot(i, male), i < 16 && manifest.hair ? h('span', { class: 'clip' }, hairTitle(i, male)) : String(i))));
+  const turn = d => choose(id, (Math.max(0, face.styleTexture) + d + found.textures) % found.textures);
+  return h('section', { class: 'group' }, head,
+    !online && groups.length > 1 && h('label', { class: 'field' }, h('span', {}, 'Styles from'), h('select', { 'aria-label': 'Styles from', onchange: e => { state.hairPack = e.target.value; hairScroll = 0; drawPanel(); } }, groups.map(([pack, list]) => h('option', { value: pack, selected: pack === shown }, `${pack || 'The game'} (${size(list)})`)))),
+    grid,
+    found?.textures > 1 && !online && h('div', { class: 'field' }, h('span', {}, 'Texture'), h('div', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Previous texture', onclick: () => turn(-1) }, '‹'), h('span', { class: 'middle' }, `${Math.max(0, face.styleTexture) + 1} of ${found.textures}`), h('button', { type: 'button', 'aria-label': 'Next texture', onclick: () => turn(1) }, '›'))),
+    view.unreadable.length > 0 && h('p', { class: 'note warn' }, `Couldn’t open ${listed(view.unreadable)}, so hair numbers after ${view.unreadable.length > 1 ? 'those packs' : 'that pack'} may be off.`));
+}
+
 function hairPanel() {
-  const { face } = state, allowed = state.mode === 'online' ? manifest.gtaOnline.hair : null;
+  const { face } = state, full = state.mode === 'full', allowed = full ? null : manifest.gtaOnline.hair;
   const eyes = h('div', { class: 'eyes', role: 'group', 'aria-label': 'Eye colour' }, manifest.eyes.map((name, i) => {
     const c = h('canvas', { width: 44, height: 44 }); c.getContext('2d').drawImage(eyeAtlas, i % 8 * 64 + 10, (i >> 3) * 64 + 10, 44, 44, 0, 0, 44, 44);
     return h('button', { type: 'button', class: 'eye', title: `${name}, ID ${i}`, 'aria-label': name, 'aria-pressed': String(i === face.eye), onclick: () => { edit(f => { f.eye = i; }); drawPanel(); } }, c);
   }));
-  return [
-    h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Eye colour'), h('span', { class: 'note' }, manifest.eyes[face.eye] ?? `ID ${face.eye}`)), eyes), overlay(2), overlay(1),
+  return [hairPicker(),
     h('section', { class: 'group' }, h('h3', {}, 'Hair colour'), chips('Main colour', 'hair', face.hair, (f, v) => { f.hair = v; }, allowed), chips('Highlights', 'hair', face.hairStreaks, (f, v) => { f.hairStreaks = v; }, allowed),
-      h('p', { class: 'note' }, 'These are saved with the face. The preview doesn’t show hair yet.')),
+      full && h('p', { class: 'note' }, 'Some add-on styles are painted in their own colours, so these don’t change them.')),
+    overlay(2), overlay(1),
+    h('section', { class: 'group' }, h('header', {}, h('h3', {}, 'Eye colour'), h('span', { class: 'note' }, manifest.eyes[face.eye] ?? `ID ${face.eye}`)), eyes),
   ];
 }
 
@@ -236,7 +279,7 @@ let drawnTab = -1;
 function drawPanel() {
   const top = drawnTab === state.tab ? $('panel').scrollTop : 0, focused = document.activeElement?.closest('#panel') ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.title : null;
   $('panel').replaceChildren(...PANELS[state.tab]().flat(9).filter(Boolean));
-  $('panel').scrollTop = top; drawnTab = state.tab;
+  $('panel').scrollTop = top; drawnTab = state.tab; watchHairs();
   if (focused) [...$('panel').querySelectorAll('button, input, select')].find(e => (e.getAttribute('aria-label') ?? e.title) === focused)?.focus({ preventScroll: true });
   $('tabs').replaceChildren(...TABS.map((t, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(i === state.tab), onclick: () => { state.tab = i; drawPanel(); } }, t)));
 }
@@ -335,6 +378,67 @@ async function drawThumbs() {
   } finally { release(maker); }
 }
 
+// ---------- hairstyle pictures ----------
+
+const hairShots = new Map(), hairQueue = new Set(); let hairMaker, hairDrawing = false, hairScroll = 0;
+const hairKey = (id, male) => mesh.hair.url(id, 0, male, 512);
+function hairShot(id, male) {
+  const key = hairKey(id, male), c = h('canvas', { class: 'shot', width: 96, height: 96 }); c.dataset.hair = key; c.dataset.style = id;
+  if (hairShots.has(key)) c.getContext('2d').drawImage(hairShots.get(key), 0, 0);
+  return c;
+}
+
+/** Only pictures on screen are drawn: some packs have 250 styles, and a few of those are huge. */
+const hairSeen = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) if (isIntersecting) hairQueue.add(target); else hairQueue.delete(target);
+  drawHairs();
+}, { rootMargin: '120px' });
+
+function watchHairs() {
+  hairSeen.disconnect(); hairQueue.clear();
+  const grid = document.querySelector('.hairs'); if (!grid) return;
+  grid.onscroll = () => { hairScroll = grid.scrollTop; };
+  // Stay where the list was, unless another style, face or pack was picked and the style isn't in view.
+  const chosen = grid.querySelector('[aria-pressed=true]'), { face } = state, now = [state.file?.path, face.male, face.style ?? 0, state.hairPack].join();
+  grid.scrollTop = hairScroll;
+  if (hairFor !== now) {
+    hairFor = now; const top = chosen ? chosen.offsetTop - grid.offsetTop : 0;
+    if (!chosen || top < grid.scrollTop || top + chosen.offsetHeight > grid.scrollTop + grid.clientHeight) grid.scrollTop = chosen ? top - 90 : 0;
+  }
+  grid.querySelectorAll('canvas').forEach(c => { if (!hairShots.has(c.dataset.hair)) hairSeen.observe(c); });
+}
+let hairFor;
+
+async function drawHairs() {
+  if (hairDrawing) return;
+  hairDrawing = true;
+  try {
+    while (hairQueue.size) {
+      const canvas = hairQueue.values().next().value, key = canvas.dataset.hair, { male } = state.face; hairQueue.delete(canvas); hairSeen.unobserve(canvas);
+      if (!canvas.isConnected) continue;
+      if (!hairShots.has(key)) {
+        hairMaker ??= new Renderer(document.createElement('canvas'), manifest, mesh, 512);
+        const blank = newFace(male); blank.overlays.forEach(o => { o.index = NONE; });
+        try { hairMaker.hair = await hairMaker.loadHair(key); hairMaker.tint = [4, 4]; hairShots.set(key, await hairMaker.picture(blank, 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 })); }
+        catch { hairShots.set(key, h('canvas', { width: 1, height: 1 })); canvas.title = 'This style couldn’t be read.'; }
+        finally { hairMaker.hair = null; hairMaker.dropHair(key); }
+      }
+      document.querySelectorAll('.hairs canvas').forEach(c => { if (c.dataset.hair === key) c.getContext('2d').drawImage(hairShots.get(key), 0, 0); });
+      await new Promise(r => setTimeout(r));
+    }
+  } finally { hairDrawing = false; }
+}
+
+/** Uses the hair list from last time at once, and checks in the background whether the packs changed. */
+async function startHair() {
+  const use = view => { mesh.hair = new Hair(view); show(); refreshBar(); if (state.tab === 4) drawPanel(); };
+  use(await api('hair'));
+  let view = await api('hair/refresh', {});
+  while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('hair'); }
+  if (view.stamp !== mesh.hair.view.stamp || view.error || !mesh.hair.view.ready) { hairShots.clear(); use(view); }
+  if (view.error) toast(view.error, true);
+}
+
 // ---------- settings: add-on heads ----------
 
 const listed = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -425,8 +529,8 @@ async function start() {
   $('setup').hidden = true; $('app').hidden = false;
   const read = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not read ${url}.`); return r; };
   const [m, buffer] = await Promise.all([read('/cache/manifest.json').then(r => r.json()), read('/cache/mesh.bin').then(r => r.arrayBuffer())]);
-  manifest = m; mesh = loadMesh(buffer, manifest.mesh);
-  renderer = new Renderer($('view'), manifest, mesh);
+  manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Hair(NO_HAIR);
+  renderer = new Renderer($('view'), manifest, mesh); renderer.onHair = text => { if (text) toast(text, true); };
   palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
   setupStage(); setupSettings();
   $('undo').onclick = () => step('undo', 'redo'); $('redo').onclick = () => step('redo', 'undo'); $('save').onclick = save; $('save-new').onclick = saveNew; $('open').onclick = openList;
@@ -439,7 +543,9 @@ async function start() {
     if (act) { e.preventDefault(); document.activeElement?.blur?.(); act.click(); }
   });
   load(newFace(), null); setMode('full');
+  // One after the other: both read from the drive the game is on.
   await startHeads().catch(e => toast(e.message, true));
+  await startHair().catch(e => toast(e.message, true));
 }
 
 async function setup() {

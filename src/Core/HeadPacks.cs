@@ -220,28 +220,60 @@ public static class HeadPacks
     static char Gender(Match m) => char.ToLowerInvariant(m.Groups[1].Value[0]);
 
     /// <summary>Opens an archive. Null when its own table of contents can't be read; a broken archive inside it is just skipped.</summary>
-    static RpfFile? Read(string archive)
+    internal static RpfFile? Read(string archive)
     {
+        if (!File.Exists(archive)) return null;
         var rpf = new RpfFile(archive, Path.GetFileName(archive));
         rpf.ScanStructure(null, _ => { });
         return rpf.AllEntries == null || rpf.AllEntries.Any(e => e?.Path == null) ? null : rpf;
     }
 
-    static void WriteTexture(string work, string name, Texture t)
+    static void WriteTexture(string work, string name, Texture t) => File.WriteAllBytes(Path.Combine(work, "tex", name + ".dds"), ToDds(t, MaxTexture));
+
+    /// <summary>A texture as a .dds the page can read, no bigger than <paramref name="max"/> when it has smaller levels to use.</summary>
+    internal static byte[] ToDds(Texture t, int max)
     {
-        var dds = t.Format is TextureFormat.D3DFMT_DXT1 or TextureFormat.D3DFMT_DXT5 or TextureFormat.D3DFMT_A8R8G8B8 ? DDSIO.GetDDSFile(t) : Uncompressed(t);
-        File.WriteAllBytes(Path.Combine(work, "tex", name + ".dds"), Shrink(dds, MaxTexture));
+        bool packed = t.Format is TextureFormat.D3DFMT_DXT1 or TextureFormat.D3DFMT_DXT5, big = Math.Max(t.Width, t.Height) > max;
+        if (packed && (!big || t.Levels > 1 && HasLevels(t)) || t.Format == TextureFormat.D3DFMT_A8R8G8B8 && !big) return Shrink(DDSIO.GetDDSFile(t), max);
+        // CodeWalker can't unpack a few odd sizes. Those stay as they are.
+        try { return Uncompressed(t, max); } catch (Exception) when (packed) { return Shrink(DDSIO.GetDDSFile(t), max); }
+    }
+
+    /// <summary>Some tools store the smaller levels of odd-sized textures (3300 x 3300, say) with the wrong lengths, so only the full size is readable.</summary>
+    internal static bool HasLevels(Texture t)
+    {
+        long bytes = 0; int block = t.Format == TextureFormat.D3DFMT_DXT1 ? 8 : 16;
+        for (int l = 0; l < t.Levels; l++) bytes += (long)Math.Max(1, ((t.Width >> l) + 3) / 4) * Math.Max(1, ((t.Height >> l) + 3) / 4) * block;
+        return (t.Data?.FullData?.Length ?? 0) >= bytes - 64;
     }
 
     /// <summary>Other formats are unpacked to plain 32-bit colour, which the page can always read.</summary>
-    static byte[] Uncompressed(Texture t)
+    static byte[] Uncompressed(Texture t, int max)
     {
-        var pixels = DDSIO.GetPixels(t, 0); var dds = new byte[128 + pixels.Length];
+        int width = t.Width, height = t.Height; var pixels = DDSIO.GetPixels(t, 0);
+        while (Math.Max(width, height) > max && Math.Min(width, height) > 1) (pixels, width, height) = (Halve(pixels, width, height), width / 2, height / 2);
+        var dds = new byte[128 + pixels.Length];
         void Put(int at, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(dds.AsSpan(at), v);
-        Put(0, 0x20534444); Put(4, 124); Put(8, 0x100F); Put(12, t.Height); Put(16, t.Width); Put(20, t.Width * 4u); Put(28, 1);
+        Put(0, 0x20534444); Put(4, 124); Put(8, 0x100F); Put(12, (uint)height); Put(16, (uint)width); Put(20, (uint)width * 4); Put(28, 1);
         Put(76, 32); Put(80, 0x41); Put(88, 32); Put(92, 0xFF0000); Put(96, 0xFF00); Put(100, 0xFF); Put(104, 0xFF000000); Put(108, 0x1000);
         pixels.CopyTo(dds, 128);
         return dds;
+    }
+
+    /// <summary>Averages every 2 x 2 pixels. See-through pixels don't count towards the colour, or strands would get dark edges.</summary>
+    static byte[] Halve(byte[] px, int width, int height)
+    {
+        int w = width / 2, h = height / 2; var small = new byte[w * h * 4];
+        Parallel.For(0, h, y =>
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int a = (y * 2 * width + x * 2) * 4, b = a + 4, c = a + width * 4, d = c + 4, at = (y * w + x) * 4, sum = px[a + 3] + px[b + 3] + px[c + 3] + px[d + 3];
+                for (int i = 0; i < 3; i++) small[at + i] = (byte)(sum == 0 ? (px[a + i] + px[b + i] + px[c + i] + px[d + i]) / 4 : (px[a + i] * px[a + 3] + px[b + i] * px[b + 3] + px[c + i] * px[c + 3] + px[d + i] * px[d + 3]) / sum);
+                small[at + 3] = (byte)(sum / 4);
+            }
+        });
+        return small;
     }
 
     /// <summary>Drops the largest mip levels until the texture is no bigger than <paramref name="max"/>. Without smaller levels it stays as it is.</summary>

@@ -23,8 +23,12 @@ public sealed class Face
     public float SkinMix { get; set; }
     public float ThirdMix { get; set; }
     public int IsParent { get; set; }
+    /// <summary>Colour numbers, not the style.</summary>
     public int Hair { get; set; }
     public int HairStreaks { get; set; }
+    /// <summary>The hairstyle's number in the game's list. Null when the outfit doesn't set one.</summary>
+    public int? Style { get; set; }
+    public int StyleTexture { get; set; }
     public int Eye { get; set; }
     public float[] Features { get; set; } = new float[20];
     public OverlayValue[] Overlays { get; set; } = [.. Enumerable.Range(0, 13).Select(_ => new OverlayValue())];
@@ -33,6 +37,7 @@ public sealed class Face
     {
         if (Shape.Length != 3 || Skin.Length != 3 || Features.Length != 20 || Overlays.Length != 13) throw new InvalidDataException("The face data is incomplete.");
         if (Shape.Concat(Skin).Any(i => i is < 0 or > 255)) throw new InvalidDataException("A parent ID is out of range.");
+        if (Style is < -1 or > 65535 || StyleTexture is < -1 or > 255) throw new InvalidDataException("The hair number is out of range.");
         if (Features.Append(ShapeMix).Append(SkinMix).Append(ThirdMix).Concat(Overlays.Select(o => o.Opacity)).Any(f => !float.IsFinite(f))) throw new InvalidDataException("A slider value is not a number.");
     }
 }
@@ -61,6 +66,8 @@ public static partial class MenyooOutfit
         face.IsParent = Int(block, "IsP");
         face.Hair = Int(block, "HairColour"); face.HairStreaks = Int(block, "HairColourStreaks"); face.Eye = Int(block, "EyeColour");
 
+        if (HairNode(text) is { } hair) { face.Style = Clothing(hair, 2); face.StyleTexture = Clothing(hair, 3); }
+
         int i = 0;
         foreach (var value in FeatureNodes(block).Take(20)) face.Features[i++] = Number(value.Groups[2].Value);
         i = 0;
@@ -72,10 +79,11 @@ public static partial class MenyooOutfit
         return face;
     }
 
-    /// <summary>Returns the outfit text with only its face block (and model, if the gender changed) replaced.</summary>
+    /// <summary>Returns the outfit text with only its face block replaced, plus the hair number and the model when those changed.</summary>
     public static string Replace(string text, Face face)
     {
         face.Validate();
+        text = SetHair(text, face);
         var (start, end) = FindBlock(text);
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
         string block;
@@ -107,7 +115,7 @@ public static partial class MenyooOutfit
         return string.Join("\n",
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>", "<OutfitPedData>",
             "\t<ClearDecalOverlays>true</ClearDecalOverlays>", $"\t<ModelHash>{hash}</ModelHash>", "\t<Type>1</Type>", "\t<Dynamic>true</Dynamic>",
-            $"\t<HashName>{hash}</HashName>", "\t<PedProperties>", "\t\t" + Build(face, "\t\t", "\n", null, null), "\t</PedProperties>",
+            $"\t<HashName>{hash}</HashName>", "\t<PedProperties>" + (face.Style is { } style ? "\n\t\t" + HairOnly(style, face.StyleTexture) : ""), "\t\t" + Build(face, "\t\t", "\n", null, null), "\t</PedProperties>",
             "\t<OpacityLevel>255</OpacityLevel>", "\t<IsVisible>true</IsVisible>", "\t<Attachment isAttached=\"false\" />",
             "\t<SpoonerAttachments SetAttachmentsPersistentAndAddToSpoonerDatabase=\"false\" StartTaskSequencesOnLoad=\"true\" />", "</OutfitPedData>", "");
     }
@@ -134,6 +142,33 @@ public static partial class MenyooOutfit
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, data);
         File.Move(temp, path, overwrite: true);
+    }
+
+    // Menyoo reads the clothes by their place in the list and ignores the tag names, which changed between versions. Hair is the third.
+    static Match? HairNode(string text)
+    {
+        const string close = "</PedComps>";
+        int limit = MainPedEnd(text), start = text.IndexOf("<PedComps", 0, limit, StringComparison.Ordinal), end = start < 0 ? -1 : text.IndexOf(close, start, limit - start, StringComparison.Ordinal);
+        if (end < 0) return null;
+        var m = ClothingTag().Match(text, start, end - start);
+        for (int i = 0; i < 2 && m.Success; i++) m = m.NextMatch();
+        return m.Success ? m : null;
+    }
+
+    static int Clothing(Match node, int group) => int.TryParse(node.Groups[group].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
+
+    /// <summary>Clothes after the third place are left out, so Menyoo leaves them as they are.</summary>
+    static string HairOnly(int style, int texture) => $"<PedComps><_0>0,0</_0><_1>0,0</_1><_2>{style},{texture}</_2></PedComps>";
+
+    static string SetHair(string text, Face face)
+    {
+        if (face.Style is not { } style) return text;
+        if (HairNode(text) is { } node)
+            return Clothing(node, 2) == style && Clothing(node, 3) == face.StyleTexture ? text
+                : string.Concat(text.AsSpan(0, node.Groups[2].Index), $"{style},{face.StyleTexture}", text.AsSpan(node.Groups[3].Index + node.Groups[3].Length));
+        int limit = MainPedEnd(text), at = text.IndexOf("<HeadFeatures", 0, limit, StringComparison.Ordinal); if (at < 0) at = text.IndexOf("</PedProperties>", 0, limit, StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf("<PedComps", 0, limit, StringComparison.Ordinal) >= 0) return text;
+        return text.Insert(at, HairOnly(style, face.StyleTexture) + (text.Contains('\n') ? (text.Contains("\r\n") ? "\r\n" : "\n") + "\t\t" : ""));
     }
 
     // Attached entities can be peds with faces of their own; the outfit's ped always comes before them.
@@ -212,6 +247,7 @@ public static partial class MenyooOutfit
 
     [GeneratedRegex(@"<(\w+)>([^<]*)</\w+>")] private static partial Regex FeatureTag();
     [GeneratedRegex(@"<(\w+)\s[^>]*>")] private static partial Regex OverlayTag();
+    [GeneratedRegex(@"<(\w+)>\s*(-?\d+)\s*,\s*(-?\d+)\s*</\w+>")] private static partial Regex ClothingTag();
     [GeneratedRegex(@"(<ModelHash>)([^<]*)(</ModelHash>)")] private static partial Regex ModelTag();
     [GeneratedRegex(@"(<HashName>)([^<]*)(</HashName>)")] private static partial Regex NameTag();
 }

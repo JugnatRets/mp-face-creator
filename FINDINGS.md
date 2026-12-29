@@ -108,6 +108,17 @@ Checked on six packs, 524 head shapes in all.
 - Every head has the stock 1514 points in the stock order, 0 to 10 mm from the first stock head on average. Some have other triangles or texture coordinates, so those can't be used to tell whether a head fits. The same head with its points shuffled is 102 mm away, so the app accepts anything under 30 mm.
 - The game loads the packs listed in `common\data\dlclist.xml` of `update.rpf` (the copy in `mods` first); commented-out lines are off. When packs share a file, the app uses the one with the highest `<order value>` in `setup2.xml`, then the later one in the list. This is how DLC loading is generally described; it has not been tested in the game with two head packs.
 
+## Hair
+Checked on every slot of the test game: 756 male and 640 female numbers.
+- **Where it is saved:** hair is clothing component 2. Menyoo reads the third child of `<PedComps>` by position, whatever its tag, as `style,texture`.
+- **Numbering:** the 16 styles of `mp_m_freemode_01` / `mp_f_freemode_01` first, then every pack's own set, in the order of `<order value>` in `setup2.xml` and then the position in `dlclist.xml`. Empty slots count too. Confirmed with clothes of a saved outfit whose pack is known.
+- **Colour:** `PS_PaletteBlend` gives `lerp(palette[G, hair colour], palette[G, highlights], R)`. Alpha is kept and blue is ignored. In Rockstar's textures pure blue marks ties, scarves and feathers.
+- **Painted hair:** many add-on styles have ordinary colour textures (about 19 in 20 for women in the test game's packs). Nothing in the files marks them, so the app looks for the green and red of a colourable texture. It shows painted hair as it is; what the game does with it has not been checked.
+- **Both sides:** in Rockstar's styles every triangle has a twin facing the other way, so back faces have to be hidden. Without that, the two fight and leave black patches.
+- **Outer shell:** a part whose `orderNumber` is exactly 1 is a coarse cap around the whole style, and its layout doesn't match the texture. 115 of Rockstar's 163 hair meshes end with one. The app leaves it out. 8 or no value is ordinary hair.
+- **See-through:** `ped_hair_spiked` and `ped_hair_cutout_alpha` are cut out with a soft edge, `ped_alpha` is blended, and `ped` and `ped_default` are solid.
+- **Broken files:** some add-on textures have mip levels of the wrong size or are a few rows short, and some meshes have more than 65,536 points, of which 16-bit indices reach only the first 65,536. One style in the test game has mostly invalid points and can't be shown.
+
 ## 6. Proposed app
 - **Windows desktop app**, C#/.NET, with a WebView2 window and a WebGL viewport.
 - **Reads the user's own `GTA5.exe` and archives** on first launch and caches what it needs. No Rockstar files are shipped with it.
@@ -119,7 +130,7 @@ Build order:
 3. Two modes over the same data: "GTA Online" (its limited lists) and "Full" (everything Menyoo allows).
 4. Menyoo XML open and save, changing only the face block when editing an existing outfit.
 5. In-game comparison and corrections.
-6. Hair meshes, normal and specular maps, randomiser, presets.
+6. Hair meshes (done), normal and specular maps, randomiser (done), presets.
 7. Add-on heads from `mods` (done). Optional: add-on makeup; export the finished head as a mesh and texture for Blender.
 
 ## Files

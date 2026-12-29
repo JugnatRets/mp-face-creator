@@ -136,7 +136,7 @@ if (args[0] == "tex") // tex <data> <dir> <outdir> : list textures of every ytd 
         var y = new YtdFile(); y.Load(File.ReadAllBytes(f));
         foreach (var t in y.TextureDict.Textures.data_items) {
             Console.WriteLine($"{Path.GetFileName(f)}\t{t.Name}\t{t.Width}x{t.Height}\t{t.Format}\tmips={t.Levels}");
-            File.WriteAllBytes(Path.Combine(args[3], t.Name.ToLowerInvariant() + ".dds"), CodeWalker.Utils.DDSIO.GetDDSFile(t));
+            File.WriteAllBytes(Path.Combine(args[3], Path.GetFileNameWithoutExtension(f) + "__" + t.Name.ToLowerInvariant() + ".dds"), CodeWalker.Utils.DDSIO.GetDDSFile(t));
         }
     }
 }
@@ -165,4 +165,81 @@ if (args[0] == "yddtex") // yddtex <data> <file.ydd> : embedded textures + shade
         foreach (var t in d.ShaderGroup?.TextureDictionary?.Textures?.data_items ?? []) Console.WriteLine($"{t.Name} {t.Width}x{t.Height} {t.Format} mips={t.Levels}");
         foreach (var s in d.ShaderGroup.Shaders.data_items) { Console.WriteLine("shader " + s.FileName + " " + s.Name); for (int i = 0; i < s.ParametersList.Parameters.Length; i++) { var p = s.ParametersList.Parameters[i]; Console.WriteLine($"   {(ShaderParamNames)s.ParametersList.Hashes[i]} = {(p.Data is TextureBase tb ? tb.Name : p.Data)}"); } }
     }
+}
+
+if (args[0] == "wardrobe") // wardrobe <data> : for every pack in dlclist.xml, its setup2/content/shop metas (raw) and the drawable counts in its MP variation files
+{
+    var outDir = Path.Combine(data, "wardrobe"); Directory.CreateDirectory(outDir);
+    string? First(params string[] paths) => paths.FirstOrDefault(File.Exists);
+    RpfFile? Open(string path) { var r = new RpfFile(path, Path.GetFileName(path)); r.ScanStructure(null, _ => { }); return r.AllEntries == null || r.AllEntries.Any(e => e?.Path == null) ? null : r; }
+    var update = Open(First(Path.Combine(game, @"mods\update\update.rpf"), Path.Combine(game, @"update\update.rpf"))!)!;
+    var dlc = Entries(update).First(e => e.Path.EndsWith(@"\common\data\dlclist.xml", StringComparison.OrdinalIgnoreCase));
+    Console.WriteLine("patched packs: " + string.Join(" ", Entries(update).Select(e => System.Text.RegularExpressions.Regex.Match(e.Path, @"\\dlc_patch\\([^\\]+)\\(content|setup2)\.xml", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Where(m => m.Success).Select(m => m.Groups[1].Value + "/" + m.Groups[2].Value)));
+    var listText = System.Text.Encoding.UTF8.GetString(dlc.File.ExtractFile(dlc)); File.WriteAllText(Path.Combine(outDir, "dlclist.xml"), listText);
+    var names = System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(listText, "<!--.*?-->", "", System.Text.RegularExpressions.RegexOptions.Singleline), @"<Item>\s*(.*?)\s*</Item>", System.Text.RegularExpressions.RegexOptions.Singleline).Select(m => m.Groups[1].Value).ToList();
+    var old = new[] { "x64w.rpf", "x64v.rpf" }.Select(n => First(Path.Combine(game, "mods", n), Path.Combine(game, n))).OfType<string>().Select(f => (f, Open(f))).ToList();
+    var lines = new string[names.Count];
+    Parallel.For(0, names.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => {
+        var name = names[i].TrimEnd('/', '\\').Split('/', '\\')[^1]; var sb = new System.Text.StringBuilder(); string source;
+        List<RpfFileEntry> entries; bool bad = false;
+        if (names[i].StartsWith("platform:", StringComparison.OrdinalIgnoreCase)) {
+            source = "x64"; lock (old) entries = old.SelectMany(o => Entries(o.Item2!)).Where(e => e.Path.Contains($@"\dlcpacks\{name}\", StringComparison.OrdinalIgnoreCase)).ToList();
+        } else {
+            // The mods folder replaces archives one by one; the others still come from the game's own folder.
+            var files = new[] { Path.Combine(game, @"mods\update\x64\dlcpacks", name), Path.Combine(game, @"update\x64\dlcpacks", name) }.Where(Directory.Exists).SelectMany(d => Directory.GetFiles(d, "dlc*.rpf")).GroupBy(f => Path.GetFileName(f).ToLowerInvariant()).Select(g => g.First()).ToList();
+            source = files.Count == 0 ? "MISSING" : string.Join("+", files.Select(f => f.Contains(@"\mods\") ? "mods" : "stock").Distinct());
+            var opened = files.Select(Open).ToList(); bad = opened.Any(o => o == null);
+            entries = opened.OfType<RpfFile>().SelectMany(Entries).ToList();
+        }
+        // update.rpf\dlc_patch\<pack> replaces a pack's own files; last here, so it overwrites them below.
+        lock (update) entries = entries.Concat(Entries(update).Where(e => e.Path.Contains($@"\dlc_patch\{name}\", StringComparison.OrdinalIgnoreCase))).ToList();
+        var pd = Path.Combine(outDir, $"{i:D3}_{name}"); Directory.CreateDirectory(pd);
+        sb.AppendLine($"#{i}\t{names[i]}\t{source}\t{entries.Count}{(bad ? "\tUNREADABLE" : "")}");
+        foreach (var e in entries) {
+            var n = e.Name.ToLowerInvariant();
+            if (n is "setup2.xml" or "content.xml" || (n.EndsWith(".meta") && System.Text.RegularExpressions.Regex.IsMatch(n, "mp_[mf]_freemode|shop_ped|apparel"))) {
+                byte[]? b; lock (e.File) b = e.File.ExtractFile(e); if (b != null) File.WriteAllBytes(Path.Combine(pd, n), b);
+            }
+            else if (System.Text.RegularExpressions.Regex.IsMatch(n, @"^mp_[mf]_freemode_01.*\.ymt$")) {
+                try {
+                    byte[]? b; lock (e.File) b = e.File.ExtractFile(e); var ped = new PedFile(); ped.Load(b, e); var v = ped.VariationInfo;
+                    var counts = Enumerable.Range(0, 12).Select(c => v?.GetComponentData(c)?.DrawblData3?.Length ?? 0).ToList();
+                    sb.AppendLine($"ymt\t{e.Path}\t{(v == null ? "NO INFO" : string.Join(",", counts))}\t{(v?.GetComponentData(2)?.DrawblData3 is { } h ? string.Join(",", h.Select(x => $"{x.TexData?.Length}/{x.PropMask}/{x.NumAlternatives}")) : "")}");
+                } catch (Exception ex) { sb.AppendLine($"ymt\t{e.Path}\tERR {ex.Message}"); }
+            }
+        }
+        lines[i] = sb.ToString();
+    });
+    File.WriteAllText(Path.Combine(outDir, "wardrobe.tsv"), string.Concat(lines)); Console.WriteLine($"{names.Count} packs {sw.Elapsed.TotalSeconds:F1}s");
+}
+
+if (args[0] == "lods") // lods <data> <dir with ydd> : LOD distances, bounds, render masks and vertex counts
+{
+    foreach (var f in Directory.GetFiles(args[2], "*.ydd").OrderBy(x => x)) {
+        var ydd = new YddFile(); ydd.Load(File.ReadAllBytes(f)); int k = 0;
+        foreach (var d in ydd.Drawables) {
+            Console.WriteLine($"{Path.GetFileName(f)} #{k++} {d.Name} dist {d.LodDistHigh}/{d.LodDistMed}/{d.LodDistLow}/{d.LodDistVlow} flags {d.RenderMaskFlagsHigh:X}/{d.RenderMaskFlagsMed:X}/{d.RenderMaskFlagsLow:X} box {d.BoundingBoxMin}..{d.BoundingBoxMax} bones {d.Skeleton?.Bones?.Items?.Length}");
+            foreach (var (lod, models) in new[]{("H", d.DrawableModels?.High),("M", d.DrawableModels?.Med),("L", d.DrawableModels?.Low)}) if (models != null) foreach (var m in models)
+                Console.WriteLine($"   {lod} mask {m.RenderMaskFlags:X} skin {m.HasSkin} bone {m.BoneIndex} geoms " + string.Join(" ", m.Geometries.Select(g => $"{g.VerticesCount}v/{g.IndexBuffer.IndicesCount / 3}t/{g.BoneIds?.Length}b")));
+        }
+    }
+}
+
+if (args[0] == "thumbs") // thumbs <data> <regex> <out.bin> <rpf...> : 64x64 pictures of every matching texture (name, then 64*64*3 bytes)
+{
+    var rx = new System.Text.RegularExpressions.Regex(args[2], System.Text.RegularExpressions.RegexOptions.IgnoreCase); int n = 0, bad = 0;
+    using var o = new BinaryWriter(File.Create(args[3]));
+    Parallel.ForEach(args.Skip(4), new ParallelOptions { MaxDegreeOfParallelism = 2 }, p => {
+        var r = new RpfFile(Path.Combine(game, p), p); r.ScanStructure(null, _ => { });
+        foreach (var e in Entries(r).Where(e => rx.IsMatch(e.Path))) try {
+            var y = new YtdFile(); y.Load(e.File.ExtractFile(e), e);
+            foreach (var t in y.TextureDict.Textures.data_items) {
+                int m = 0; while (m + 1 < t.Levels && (Math.Min(t.Width, t.Height) >> (m + 1)) >= 64) m++;
+                int w = Math.Max(1, t.Width >> m), h = Math.Max(1, t.Height >> m); var px = CodeWalker.Utils.DDSIO.GetPixels(t, m); var b = new byte[64 * 64 * 3];
+                for (int i = 0; i < 4096; i++) { int s = ((i / 64) * h / 64 * w + (i % 64) * w / 64) * 4; b[i * 3] = px[s + 2]; b[i * 3 + 1] = px[s + 1]; b[i * 3 + 2] = px[s]; }
+                lock (o) { o.Write(e.Path); o.Write(b); n++; }
+            }
+        } catch { bad++; }
+    });
+    Console.WriteLine($"{n} pictures, {bad} failed, {sw.Elapsed.TotalSeconds:F1}s");
 }

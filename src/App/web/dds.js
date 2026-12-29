@@ -2,7 +2,7 @@
 export function parseDds(buffer) {
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== 0x20534444) throw new Error('Not a DDS file');
-  const height = view.getUint32(12, true), width = view.getUint32(16, true), levels = Math.max(1, view.getUint32(28, true));
+  let height = view.getUint32(12, true), width = view.getUint32(16, true), levels = Math.max(1, view.getUint32(28, true));
   const fourCC = String.fromCharCode(...new Uint8Array(buffer, 84, 4)), bits = view.getUint32(88, true);
   let at = 128, format;
   if (fourCC === 'DXT1') format = 'dxt1';
@@ -12,11 +12,15 @@ export function parseDds(buffer) {
   else if (bits === 8) format = 'a8';
   if (!format) throw new Error('Unsupported DDS format');
 
+  // Compressed textures come in blocks of 4 pixels, and WebGL refuses sizes that don't divide by 4. The data is the same either way.
+  if (format.startsWith('dxt') && (width % 4 || height % 4) && Math.max(width, height) > 4) { width = Math.ceil(width / 4) * 4; height = Math.ceil(height / 4) * 4; levels = 1; }
+
   const mips = [];
   for (let l = 0, w = width, h = height; l < levels; l++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
     const size = format === 'dxt1' ? Math.ceil(w / 4) * Math.ceil(h / 4) * 8 : format === 'dxt5' ? Math.ceil(w / 4) * Math.ceil(h / 4) * 16 : format === 'a8' ? w * h : w * h * 4;
-    if (at + size > buffer.byteLength) break;
-    mips.push({ width: w, height: h, data: toRgba(new Uint8Array(buffer, at, size), format) });
+    let data = new Uint8Array(buffer, at, Math.min(size, buffer.byteLength - at));
+    if (data.length < size) { if (l) break; const whole = new Uint8Array(size); whole.set(data); data = whole; }   // odd sizes can come up a few rows short
+    mips.push({ width: w, height: h, data: toRgba(data, format) });
     at += size;
   }
   return { width, height, mips, compressed: format.startsWith('dxt') ? format : null };

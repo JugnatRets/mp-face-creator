@@ -14,7 +14,7 @@ namespace MpFaceCreator;
 public sealed class GameExtractor(string gameDir, string cacheDir)
 {
     /// <summary>Raise when the cache layout changes, so old caches are rebuilt.</summary>
-    public const int CacheVersion = 2;
+    public const int CacheVersion = 3;
 
     public const int HeadCount = 46;
 
@@ -124,6 +124,8 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
             morphs = MorphNames,
             parents = Enumerable.Range(0, HeadCount).Select(i => new { id = i, name = ParentName(i, labels), group = groups[i], male = i is <= 20 or 42 or 43 or 44 }),
             eyes = Enumerable.Range(0, 32).Select(i => labels.GetValueOrDefault(Hash($"FACE_E_C_{i}"), $"Eye {i}")),
+            // Rockstar's names line up with the hair numbers for the first 16 styles. After that the lists differ.
+            hair = new { male = HairNames("M", labels), female = HairNames("F", labels) },
             overlays,
             gtaOnline = ReadTintLists(Need("tint_data.meta")),
         };
@@ -318,6 +320,8 @@ public sealed class GameExtractor(string gameDir, string cacheDir)
         <= 20 => labels.GetValueOrDefault(Hash($"MALE_{id}"), $"Father {id}"),
         _ => labels.GetValueOrDefault(Hash($"FEMALE_{id - 21}"), $"Mother {id}"),
     };
+
+    static string?[] HairNames(string gender, Dictionary<uint, string> labels) => [.. Enumerable.Range(0, 16).Select(i => labels.GetValueOrDefault(Hash($"CC_{gender}_HS_{i}")))];
 
     static uint Hash(string label) => JenkHash.GenHash(label.ToLowerInvariant());
 

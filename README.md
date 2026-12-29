@@ -2,11 +2,12 @@
 
 A Windows app for making GTA V multiplayer faces outside the game, with a live 3D preview. It opens and saves [Menyoo](https://github.com/itsjustcurtis/MenyooSP) outfit files.
 
-![The app with an outfit open](docs/screenshot.png)
+![The app with a new face and one of the game's hairstyles](docs/screenshot.png)
 
 - All 46 parents, with separate parents for shape and skin, and the third parent
 - All 20 face sliders and all 13 overlays, with colours and opacity
-- Eye and hair colours
+- Hairstyles with colour and highlights: the game's own and those from your hair packs
+- Eye colours
 - Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
 - **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
 - Random faces, undo, and a compare button
@@ -15,7 +16,7 @@ The app reads the faces, textures and names from your own copy of GTA V (Legacy)
 
 ## Saving
 
-**Save** replaces only the face in the outfit you opened. The first time, the original is kept next to it as `.xml.bak`. **Save as new** makes a copy of the open outfit with the new face, or an outfit with only a face if none is open.
+**Save** replaces only the face and the hairstyle in the outfit you opened; the clothes stay as they are. The first time, the original is kept next to it as `.xml.bak`. **Save as new** makes a copy of the open outfit with the new face, or an outfit with only a face if none is open.
 
 ## Add-on heads
 
@@ -28,10 +29,20 @@ The first time it starts, the app looks through `mods\update\x64\dlcpacks` for p
 
 If two packs have the same head number, the one the game would load last is used, and Settings says so. The app keeps its own copy of the heads it uses, about 30 to 130 MB for each pack.
 
+## Hair
+
+Hair is part of the clothes list in a Menyoo outfit, and its number depends on which packs the game loads. The app goes through the packs in the game's `dlclist.xml`, `mods` folder included, and counts the way the game does, so hair 211 in the app is hair 211 in Menyoo. It checks for changes each time it starts.
+
+- **Styles from** picks the pack, and **Hair ID** takes a number directly. GTA Online mode shows only the game's own styles.
+- If you add or remove a pack that comes before others, the numbers after it move. An outfit saved before that can then show another style or none, in the game as well as here. The app says so when a number is past the end or its slot is empty.
+- Hair made to be coloured follows the two hair colours. Hair painted in its own colours keeps them.
+
 ## Known limits
 
 - The preview has been compared with the game on one face only, without add-on heads. The order overlays are drawn in is an assumption.
-- Hair, body overlays and the body are not shown.
+- Hair has not been compared with the game yet. Whether the game's hair colour also changes painted add-on hair is not known.
+- The short-hair texture that barbers put on the scalp, body overlays and the body are not shown.
+- Makeup, beards, eyebrows and skins are always the game's originals. Packs that replace them or change `facial_overlays.meta` look different in the game.
 - A head that no switched-on pack has is shown as another head in the preview. Its number is kept when saving.
 - Packs that number their heads their own way (folders like `mp_m_freemode_01_name`) are listed but can't be used yet. Neither can packs whose archives CodeWalker can't open.
 - Menyoo lets the chin dimple and neck sliders go below zero. The game ignores the chin dimple there (measured on a screenshot), and the preview does the same. The neck is treated the same way but has not been checked.

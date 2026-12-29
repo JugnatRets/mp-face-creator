@@ -30,6 +30,23 @@ Check("outfit with only an attached face has none itself", MenyooOutfit.Parse(od
 Check("a face can be added to an outfit without one", Same(face, MenyooOutfit.Parse(MenyooOutfit.Replace(odd.Replace("<HeadFeatures WasInArray=\"false\"></HeadFeatures>\r\n\t\t", ""), face))!));
 Check("bad values are refused", Throws(() => MenyooOutfit.Create(new Face { ShapeMix = float.NaN })) && Throws(() => MenyooOutfit.Create(new Face { Features = new float[3] })));
 
+// Hair: Menyoo takes the third entry of the clothes list, whatever it is called.
+var dressed = "<OutfitPedData>\r\n\t<ModelHash>0x9c9effd8</ModelHash>\r\n\t<PedProperties>\r\n\t\t<PedProps><_0>-1,-1</_0></PedProps>\r\n\t\t<PedComps>\r\n\t\t\t<_0>0,0</_0>\r\n\t\t\t<_1>5,1</_1>\r\n\t\t\t<_2>636,2</_2>\r\n\t\t\t<_3>7,0</_3>\r\n\t\t</PedComps>\r\n\t\t<HeadFeatures WasInArray=\"false\"><EyeColour>1</EyeColour></HeadFeatures>\r\n\t</PedProperties>\r\n\t<SpoonerAttachments><Attachment><PedComps><_0>0,0</_0><_1>0,0</_1><_2>9,9</_2></PedComps></Attachment></SpoonerAttachments>\r\n</OutfitPedData>";
+var worn = MenyooOutfit.Parse(dressed)!;
+Check("hair style and texture are read", worn is { Style: 636, StyleTexture: 2 });
+Check("tag names don't matter", MenyooOutfit.Parse(dressed.Replace("<_2>636,2</_2>", "<hair>636,2</hair>")) is { Style: 636, StyleTexture: 2 });
+Check("unchanged hair leaves the clothes alone", Clothes(MenyooOutfit.Replace(dressed, worn)) == Clothes(dressed));
+worn.Style = 12; worn.StyleTexture = 0; var restyled = MenyooOutfit.Replace(dressed, worn);
+Check("a new hairstyle changes only the hair entry", Clothes(restyled) == Clothes(dressed).Replace("636,2", "12,0"));
+Check("an attached ped keeps its own hair", restyled.Contains("<_2>9,9</_2>"));
+Check("an outfit without clothes has no hairstyle and gets none", MenyooOutfit.Parse(odd)!.Style == null && !MenyooOutfit.Replace(odd, MenyooOutfit.Parse(odd)!).Contains("PedComps") && !created.Contains("PedComps"));
+Check("an attached ped's hair isn't taken for the main one", MenyooOutfit.Parse(Regex.Replace(dressed, @"\t\t<PedComps>[\s\S]*?</PedComps>\r\n", "", RegexOptions.None, TimeSpan.FromSeconds(5)).Replace("<PedComps><_0>0,0</_0><_1>0,0</_1><_2>9,9</_2></PedComps>", "<PedComps><_2>9,9</_2></PedComps>"))!.Style == null);
+var bald = MenyooOutfit.Parse(odd)!; bald.Style = 31; bald.StyleTexture = 1; var added = MenyooOutfit.Replace(odd, bald);
+Check("hair can be added to an outfit without clothes", MenyooOutfit.Parse(added) is { Style: 31, StyleTexture: 1 } && !Regex.IsMatch(added, "(?<!\r)\n"));
+face.Style = 7; face.StyleTexture = 3; Check("a new outfit keeps the hairstyle", MenyooOutfit.Parse(MenyooOutfit.Create(face)) is { Style: 7, StyleTexture: 3 }); face.Style = null; face.StyleTexture = 0;
+Check("bad hair numbers are refused", Throws(() => MenyooOutfit.Create(new Face { Style = 70000 })) && Throws(() => MenyooOutfit.Create(new Face { Style = 1, StyleTexture = 999 })));
+string Clothes(string t) => t[t.IndexOf("<PedComps>")..t.IndexOf("<HeadFeatures")];
+
 var dir = Directory.CreateTempSubdirectory("mpface").FullName;
 try
 {
@@ -50,6 +67,8 @@ try
     Check("unknown requests are 404", await Status("GET", "/api/nope") == 404);
     Check("the head pack list opens before anything is read", await Status("GET", "/api/heads") == 200);
     Check("head packs can't be read before the game files", await Status("POST", "/api/heads/detect", "{}") is >= 400 and < 500 && await Status("POST", "/api/heads/set", "{\"enabled\":true}") is >= 400 and < 500);
+    Check("the hair list opens before anything is read", await Status("GET", "/api/hair") == 200 && await Status("POST", "/api/hair/refresh", "{}") is >= 400 and < 500);
+    Check("hair that isn't there is 404", await Status("GET", "/hair/m/3/0") == 404 && await Status("GET", "/hair/m/..%2f..%2fsettings.json") == 404 && await Status("GET", "/hair/x/1/0") == 404 && await Status("GET", "/hair/f/99999/999?max=99999") == 404);
     Check("files outside the head cache are not served", await Status("GET", "/heads/..%2fsettings.json") == 404 && await Status("GET", "/heads/..%5c..%5ca.xml") == 404);
 }
 finally { Directory.Delete(dir, true); }
@@ -113,20 +132,53 @@ if (args.Length > 2)
     finally { Directory.Delete(temp, true); }
 }
 
+if (args.Length > 2)
+{
+    // The real hair list: the game folder is only read.
+    var temp = Directory.CreateTempSubdirectory("mpface-hair").FullName;
+    try
+    {
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+        System.Text.Json.JsonElement View(HairLibrary l) { while (true) { var v = System.Text.Json.JsonSerializer.SerializeToElement(l.View(), options); if (!v.GetProperty("busy").GetBoolean()) return v; Thread.Sleep(50); } }
+        var library = new HairLibrary(temp); Check("no hair before the list is made", library.Read(true, 1, 0, 64) == null); library.Refresh(args[1]); var view = View(library);
+        Check("the hair list is made without an error", view.GetProperty("ready").GetBoolean() && view.GetProperty("error").ValueKind == System.Text.Json.JsonValueKind.Null);
+        foreach (var sex in new[] { "male", "female" })
+        {
+            var sets = view.GetProperty(sex).EnumerateArray().ToList(); int next = 0; bool joined = sets.All(s => { bool ok = s.GetProperty("start").GetInt32() == next; next += s.GetProperty("styles").GetArrayLength(); return ok; });
+            Console.WriteLine($"{sex} hair: {next} numbers in {sets.Count} sets");
+            Check($"{sex} hair numbers follow on without gaps", joined && next > 16 && sets[0].GetProperty("stock").GetBoolean() && sets[0].GetProperty("styles").GetArrayLength() == 16);
+            Check($"{sex} hair past the end isn't there", library.Read(sex == "male", next, 0, 64) == null && library.Read(sex == "male", -1, 0, 64) == null);
+            var block = library.Read(sex == "male", 2, 0, 256)!; int length = BitConverter.ToInt32(block, 0); var header = System.Text.Json.JsonDocument.Parse(block.AsMemory(4, length)).RootElement; int start = (length + 7) / 4 * 4; bool inside = true;
+            foreach (var p in header.GetProperty("parts").EnumerateArray()) { int count = p.GetProperty("vertices").GetInt32(), order = start + p.GetProperty("order").GetInt32(); for (int i = 0; i < p.GetProperty("indices").GetInt32(); i++) inside &= BitConverter.ToUInt16(block, order + i * 2) < count; }
+            Check($"{sex} hair 2 is a sound, colourable mesh", inside && header.GetProperty("parts").GetArrayLength() > 0 && header.GetProperty("textures")[0].GetProperty("mask").GetBoolean());
+        }
+        var again = new HairLibrary(temp); Check("the hair list is there at once next time", System.Text.Json.JsonSerializer.SerializeToElement(again.View(), options) is var v2 && v2.GetProperty("ready").GetBoolean() && v2.GetProperty("stamp").GetString() == view.GetProperty("stamp").GetString());
+    }
+    finally { Directory.Delete(temp, true); }
+}
+
 if (args.Length > 0)
 {
-    int files = 0, same = 0, outside = 0;
+    int styled = 0, hairWrong = 0, files = 0, same = 0, outside = 0;
     foreach (var f in Directory.EnumerateFiles(args[0], "*.xml", SearchOption.AllDirectories))
     {
         var text = Encoding.Latin1.GetString(File.ReadAllBytes(f)); var original = MenyooOutfit.Parse(text);
         if (original == null) continue;
-        files++;
+        files++; if (original.Style != null) styled++;
         var rewritten = MenyooOutfit.Replace(text, original);
-        if (Same(original, MenyooOutfit.Parse(rewritten)!)) same++; else if (files - same < 5) Console.WriteLine("  value changed: " + f);
+        if (original.Style is { } style)
+        {
+            // Changing the hair must change nothing but the hair entry.
+            var other = MenyooOutfit.Parse(text)!; other.Style = style + 1; other.StyleTexture = 3; var changed = MenyooOutfit.Replace(text, other);
+            int at = Enumerable.Range(0, Math.Min(changed.Length, rewritten.Length)).FirstOrDefault(i => changed[i] != rewritten[i], -1), tail = 1; while (changed[^tail] == rewritten[^tail]) tail++;
+            if (MenyooOutfit.Parse(changed) is not { StyleTexture: 3 } c || c.Style != style + 1 || changed.Length - tail - at > 12) { hairWrong++; Console.WriteLine("  hair change touched more than the hair: " + f); }
+        }
+        if (Same(original, MenyooOutfit.Parse(rewritten)!) && MenyooOutfit.Parse(rewritten)!.Style == original.Style) same++; else if (files - same < 5) Console.WriteLine("  value changed: " + f);
         string Rest(string t) { int a = t.IndexOf("<HeadFeatures"), b = t.IndexOf("</HeadFeatures>"); return t[..a] + t[b..]; }
         if (Rest(text) == Rest(rewritten)) outside++; else if (files - outside < 5) Console.WriteLine("  other text changed: " + f);
     }
-    Console.WriteLine($"real outfits: {files} read, {same} keep every value, {outside} unchanged outside the face");
+    Console.WriteLine($"real outfits: {files} read, {same} keep every value, {outside} unchanged outside the face, {styled} with a hairstyle");
+    Check("changing the hair of real outfits touches only the hair", styled > 0 && hairWrong == 0);
     Check("real outfits survive a round trip", files > 0 && same == files && outside == files);
 }
 Console.WriteLine($"{passed} passed, {failed} failed");
