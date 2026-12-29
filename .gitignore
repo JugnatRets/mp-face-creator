@@ -5,9 +5,8 @@ obj/
 __pycache__/
 # local copies of CodeWalker's libraries (see README, "Building")
 lib/
-# extracted game files: never commit these
-research/data/
-research/MenyooSP/
+# extracted game files and scratch scripts: never commit these
+research/
 cache/
 dev-cache/
 *.ytd

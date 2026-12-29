@@ -221,9 +221,9 @@ const hairTitle = (id, male) => (id < 16 ? manifest.hair?.[male ? 'male' : 'fema
 
 function hairPicker() {
   const { face } = state, { male } = face, { view } = mesh.hair, id = face.style ?? 0, found = mesh.hair.find(id, male), online = state.mode === 'online';
+  const choose = (style, texture = 0) => { edit(f => { f.style = style; f.styleTexture = texture; }); drawPanel(); };
   const head = h('header', {}, h('h3', {}, 'Hairstyle'), !online && h('label', { class: 'check' }, 'Hair ID', h('input', { type: 'number', min: 0, max: 65535, value: id, style: 'width:72px', onchange: e => { state.hairPack = null; choose(Math.min(65535, Math.max(0, Math.round(+e.target.value) || 0))); } })));
   if (!view.ready) return h('section', { class: 'group' }, head, view.error ? h('p', { class: 'error' }, view.error) : h('p', { class: 'note' }, view.busy ? 'Reading your hair packs…' : 'The hair list isn’t ready yet.'));
-  const choose = (style, texture = 0) => { edit(f => { f.style = style; f.styleTexture = texture; }); drawPanel(); };
   const groups = mesh.hair.groups(male).filter(([pack]) => !online || pack === ''), size = sets => sets.reduce((n, s) => n + s.styles.filter(Boolean).length, 0);
   const home = found && (found.set.stock ? '' : found.set.pack), shown = state.hairPack ?? home ?? '', sets = groups.find(([pack]) => pack === shown)?.[1] ?? groups[0]?.[1] ?? [];
   const styles = sets.flatMap(s => s.styles.map((n, i) => n ? s.start + i : -1)).filter(i => i >= 0);
@@ -617,7 +617,7 @@ async function setup() {
   if (status.ready) return start();
   const form = $('setup-form'), draw = () => {
     form.hidden = status.working; $('setup-progress').hidden = !status.working; $('setup-error').textContent = status.error ?? '';
-    $('setup-text').textContent = status.gameFound ? 'Faces are built from your own GTA V files. Reading them takes a few seconds and changes nothing in the game folder.' : 'GTA V wasn’t found automatically. Choose the folder that has GTA5.exe in it. The Enhanced edition isn’t supported.';
+    $('setup-text').textContent = status.gameFound ? 'Faces are built from your own GTA V files. Reading them can take a minute and changes nothing in the game folder.' : 'GTA V wasn’t found automatically. Choose the folder that has GTA5.exe in it. The Enhanced edition isn’t supported.';
     document.querySelector('#setup-progress progress').value = status.fraction; $('setup-step').textContent = status.step;
   };
   const run = async () => {

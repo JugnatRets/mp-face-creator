@@ -1,104 +1,80 @@
 # MP Face Creator
 
-A Windows app for making GTA V multiplayer faces outside the game, with a live 3D preview. It opens and saves [Menyoo](https://github.com/itsjustcurtis/MenyooSP) outfit files.
+Make your GTA V multiplayer character's face outside the game, see it in 3D while you work, and load it in-game with [Menyoo](https://github.com/itsjustcurtis/MenyooSP).
 
 ![The app with a new face and one of the game's hairstyles](docs/screenshot.png)
 
-- All 46 parents, with separate parents for shape and skin, and the third parent
-- All 20 face sliders and all 13 overlays, with colours and opacity
-- Hairstyles with colour and highlights: the game's own and those from your hair packs
-- Makeup, lipstick, blush, eyebrows and beards from your mods, under the numbers your game gives them
-- Hair fades, baby hairs and head tattoos from the game and your packs
-- Eye colours
-- Add-on heads (IDs 46 and up) from your own mods, in the parent lists and the preview
-- **GTA Online** mode: the online creator's controls and colour lists. **Full** mode: everything Menyoo can set
-- A reference picture next to the preview, to look at while you work
-- Random faces, undo, and a compare button
+Making a face in Menyoo means scrolling through long lists while your character stands around in bad light. This gives you the same settings in a normal window, with pictures, undo, and a head you can turn around. It reads and writes Menyoo's own outfit files, so you can also open the characters you already have and fix that one thing that always bothered you.
 
-The app reads the faces, textures and names from your own copy of GTA V (Legacy) the first time it starts, and keeps a copy of about 170 MB in `%LOCALAPPDATA%\MpFaceCreator`. It never changes the game's own files. No game files are in this repository.
+**This is v0.1, the first public version.** It works, but it has mostly been tested on one PC. Expect a few rough edges, and please [open an issue](https://github.com/JugnatRets/mp-face-creator/issues) when you hit one.
 
-## Reference picture
+## Getting it
 
-Drop a picture anywhere in the window, press Ctrl+V after copying one, or press **Reference** and choose a file. It opens to the left of the preview.
+1. Download the zip from [Releases](https://github.com/JugnatRets/mp-face-creator/releases).
+2. Unzip it anywhere, just not inside the game folder.
+3. Run `MpFaceCreator.exe`.
 
-- Scroll to zoom, drag to move, and double-click or press **Fit** to see all of it. **Flip** mirrors it.
-- Drag the line between the two to give either one more room. **Reference** hides the picture and brings it back.
-- The picture is only shown. It isn't uploaded, copied or saved with the face, and it's gone when you close the app.
+You need 64-bit Windows 10 or 11 and GTA V Legacy. Enhanced doesn't work. To use your faces in the game you also need Menyoo. The window uses Microsoft's WebView2, which Windows 11 and nearly every Windows 10 PC already has; the app tells you if yours doesn't.
 
-## Saving
+Windows will probably warn you the first time, because the app isn't signed. If you got it from this page, click **More info**, then **Run anyway**.
 
-**Save** replaces only the face, the hairstyle and the head tattoos in the outfit you opened; the clothes and body tattoos stay as they are. The first time, the original is kept next to it as `.xml.bak`. **Save as new** makes a copy of the open outfit with the new face, or an outfit with only a face if none is open.
+On the first start it finds your game and copies the heads, skins and textures it needs, about 170 MB, to `%LOCALAPPDATA%\MpFaceCreator`. That can take a minute and only happens once. It never changes the game's own files, and it doesn't upload anything.
 
-## Add-on heads
+## Using it
 
-The first time it starts, the app looks through `mods\update\x64\dlcpacks` for packs with MP heads. Packs that your game loads and that add new heads are switched on. **Settings** has the rest:
+Pick two parents, mix them, then go through the tabs. Everything Menyoo can do to a face is there: all 46 parents and the third one, the 20 sliders, skin details, makeup, beards, eyebrows, eye colours, hair, hair fades and head tattoos. If you want a face you could also make in GTA Online, switch to **GTA Online** at the top and you only get what the online creator allows.
 
-- **Use add-on heads** switches all of them on or off. Saved faces keep their head numbers either way.
-- Each pack has its own switch. Packs that only change how the game's 46 parents look start switched off.
-- **Detect installed packs** searches again after you install or remove one.
-- **Add dlcpacks** lets you pick pack folders yourself, one or several, from anywhere.
+A few things that are easy to miss:
 
-If two packs have the same head number, the one the game would load last is used, and Settings says so. The app keeps its own copy of the heads it uses, about 30 to 130 MB for each pack.
+- Drag the head to turn it, and right-drag to move the light.
+- Drop a photo or screenshot onto the window to keep it next to the face while you work.
+- Hold **Hold to compare** to see what the face looked like when you opened it.
+- Double-click a face slider to put it back to zero.
 
-## Hair
+**Save** writes the face, hair and head tattoos into the outfit you opened and leaves the clothes alone. The first time, it keeps the original next to it as `.xml.bak`. **Save as new** makes a separate outfit. Either way, you'll find it in Menyoo's outfit menu.
 
-Hair is part of the clothes list in a Menyoo outfit, and its number depends on which packs the game loads. The app goes through the packs in the game's `dlclist.xml`, `mods` folder included, and counts the way the game does, so hair 211 in the app is hair 211 in Menyoo. It checks for changes each time it starts.
+## Your mods
 
-- **Styles from** picks the pack, and **Hair ID** takes a number directly. GTA Online mode shows only the game's own styles.
-- If you add or remove a pack that comes before others, the numbers after it move. An outfit saved before that can then show another style or none, in the game as well as here. The app says so when a number is past the end or its slot is empty.
-- Hair made to be coloured follows the two hair colours. Hair painted in its own colours keeps them.
+The app looks at the packs your game loads and numbers everything the way the game does. Hair 211 here is hair 211 in Menyoo, and the same goes for makeup, eyebrows and beards. Head tattoos and hair fades from your packs are in there too.
 
-## Makeup, beards and eyebrows
+It finds add-on heads (46 and up) by itself too. You can switch each pack on or off in **Settings**, or add a dlcpack from somewhere else. If a saved face uses a head, hairstyle or makeup you don't have, the app tells you or leaves it out of the preview, and keeps the number when you save.
 
-The game numbers these by a list called `facial_overlays.meta`, and mods often replace it to add their own. The app reads the list your game uses and the textures of every pack it loads, so makeup 60 in the app is makeup 60 in Menyoo. **Settings** says which packs they come from, and **Use the ones from your mods** switches back to Rockstar's originals.
+Keep in mind that adding or removing a hair pack can shift the numbers of the packs after it. If an old character suddenly has different hair, that's why, and it happens in the game as well.
 
-- A number past the end of the list shows nothing. This happens with faces made on another PC or before the list changed. The number is kept when saving.
-- When a mod puts its own picture under one of Rockstar's names, the pack's name follows in brackets.
-- GTA Online mode leaves out what mods add.
+## What doesn't work yet
 
-## Tattoos and hair fades
+- You only see the head. No body, no clothes, no body tattoos, and no lashes that are a clothing item. They stay in the file when you save.
+- The preview is close to the game, not identical. I've compared it with in-game screenshots of two characters: the shapes matched very well, the colours less exactly.
+- Some head packs number their files in their own way, or are locked so they can't be read. Those show up in Settings but can't be used.
+- Menyoo lets the chin dimple and neck go below zero. The game ignores that for the chin, so the preview does too. I haven't checked the neck.
+- A hair fade under short hair looks a bit greyer than in the game.
 
-The game saves hair fades and baby hairs as tattoos, and so does Menyoo. **Hair and eyes** has pictures of all the ones for the head, the game's own and those from your packs.
+## Building it yourself
 
-- A face can wear several. Pick one to put it on, and pick it again or press **Remove** to take it off. New ones go on top.
-- **Hide hair** under the preview shows what is under the hair. It changes nothing in the outfit.
-- Fades made to be coloured follow the hair colours.
-- The names come from Menyoo's own list when it has one.
-- Mods don't always say whether something is a fade, so ones that cover the whole head can be in both lists.
-- **Also show the men's** (or women's) adds the ones made for the other character. Some saved outfits wear them, but how the game shows them has not been checked.
-- Tattoos on the body are kept when saving. The app doesn't show them and can't change them.
-
-## Known limits
-
-- The preview has been compared with the game on two faces, one of them with an add-on head, makeup from mods and one of the game's hairstyles. The order overlays are drawn in is an assumption.
-- Whether the game's hair colour also changes painted add-on hair is not known.
-- The body is not shown, and neither are tattoos and overlays on it or clothing items such as 3D eyelashes.
-- Hair casts no shadow on the head, so a fade right under the hair looks a little greyer than in the game.
-- When several packs have the same makeup texture, the app takes the one loaded last. This was right for the one eyebrow that could be checked.
-- A head that no switched-on pack has is shown as another head in the preview. Its number is kept when saving.
-- Packs that number their heads their own way (folders like `mp_m_freemode_01_name`) are listed but can't be used yet. Neither can packs whose archives CodeWalker can't open.
-- Menyoo lets the chin dimple and neck sliders go below zero. The game ignores the chin dimple there (measured on a screenshot), and the preview does the same. The neck is treated the same way but has not been checked.
-- Menyoo also saves a colour for makeup. The preview uses it only for mod makeup stored as a mask, and ignores it for the rest. What the game does with it is not known yet.
-- GTA V Enhanced is not supported.
-
-How it all works is in [FINDINGS.md](FINDINGS.md).
-
-## Building
-
-You need the .NET 10 SDK and a copy of [CodeWalker](https://github.com/dexyfex/CodeWalker), whose library reads the game archives.
+You need the .NET 10 SDK and a copy of [CodeWalker](https://github.com/dexyfex/CodeWalker).
 
 ```powershell
 .\get-libs.ps1 -CodeWalker "C:\path\to\CodeWalker"
 dotnet publish src\App\MpFaceCreator.csproj -c Release -o publish
-.\publish\MpFaceCreator.exe
 ```
 
-Tests. The folder of real outfits is optional, and so are the game folder and the app's cache, which add a run with your real head packs. All are only read:
+To work on the interface, run a debug build. It serves the page at http://localhost:5178, so you can edit and refresh:
 
 ```powershell
-dotnet run --project tests -- "C:\path\to\menyooStuff\Outfit" "C:\path\to\Grand Theft Auto V" "$env:LOCALAPPDATA\MpFaceCreator\cache"
+dotnet run --project src\App -- --serve 5178 --web src\App\web --data dev-cache
 ```
 
-For work on the page itself, `MpFaceCreator.exe --serve 5178 --web src\App\web --data dev-cache` serves it at http://localhost:5178. Add `--outfits <folder>` to use test outfits instead of the ones in the game folder.
+`dotnet run --project tests` runs the tests. You can give it a folder of outfits to try as well; it only reads them.
 
-`CodeWalker.Core.dll` includes GPL code, so take its licence into account before you hand out a build.
+If you're curious how the game builds a face, I wrote down everything I found in [FINDINGS.md](FINDINGS.md).
+
+## Thanks
+
+- [dexyfex](https://github.com/dexyfex) for CodeWalker. Its library does all the reading of game archives, and none of this would exist without it.
+- Everyone who has worked on [Menyoo](https://github.com/itsjustcurtis/MenyooSP).
+
+## Licence
+
+[GPL-3.0](LICENSE). The parts made by others are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+This is a fan project and has nothing to do with Rockstar Games or Take-Two. There are no game files in this repository or in the download.

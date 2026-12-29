@@ -1,4 +1,6 @@
+#if DEBUG
 using System.Net;
+#endif
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -7,20 +9,23 @@ namespace MpFaceCreator;
 
 static class Program
 {
-    /// <summary>Options: --game &lt;folder&gt;, --data &lt;folder&gt;, --outfits &lt;folder&gt;, and --serve &lt;port&gt; to run without a window for development.</summary>
+    /// <summary>Debug builds take options: --game &lt;folder&gt;, --data &lt;folder&gt;, --outfits &lt;folder&gt;, --web &lt;folder&gt;, and --serve &lt;port&gt; to run without a window. Release builds have none of them.</summary>
     [STAThread]
     static void Main(string[] args)
     {
+        var web = Path.Combine(AppContext.BaseDirectory, "web");
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MpFaceCreator");
+        string? game = null, outfits = null;
+#if DEBUG
         string? Option(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
-        var web = Option("--web") ?? Path.Combine(AppContext.BaseDirectory, "web");
-        var data = Option("--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MpFaceCreator");
-
-        if (Option("--serve") is { } port) { Serve(new Backend(web, data, null, Option("--game"), Option("--outfits")), int.Parse(port)).GetAwaiter().GetResult(); return; }
-
+        web = Option("--web") ?? web; data = Option("--data") ?? data; game = Option("--game"); outfits = Option("--outfits");
+        if (Option("--serve") is { } port) { Serve(new Backend(web, data, null, game, outfits), int.Parse(port)).GetAwaiter().GetResult(); return; }
+#endif
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainWindow(web, data, Option("--game"), Option("--outfits")));
+        Application.Run(new MainWindow(web, data, game, outfits));
     }
 
+#if DEBUG
     /// <summary>Development only: same pages and requests over http://localhost.</summary>
     static async Task Serve(Backend backend, int port)
     {
@@ -46,6 +51,7 @@ static class Program
             });
         }
     }
+#endif
 }
 
 sealed class MainWindow : Form, IDialogs
@@ -85,6 +91,9 @@ sealed class MainWindow : Form, IDialogs
         }
         var core = view.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false; core.Settings.IsStatusBarEnabled = false; core.Settings.IsZoomControlEnabled = false;
+#if !DEBUG
+        core.Settings.AreDevToolsEnabled = false; core.Settings.AreBrowserAcceleratorKeysEnabled = false;   // no inspector, and no F5, which would drop an unsaved face
+#endif
         core.AddWebResourceRequestedFilter(Host + "/*", CoreWebView2WebResourceContext.All);
         core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith(Host + "/")) e.Cancel = true; };
         core.WebResourceRequested += async (_, e) =>

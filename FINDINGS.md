@@ -2,7 +2,7 @@
 
 Researched 2026-12-29 against the installed Legacy game, its `Menyoo.asi`, and MenyooSP commit `97eb197`.
 
-**Result:** it can be done. Every mesh, morph, texture, palette and blend formula is readable from the user's own game files. A test renderer rebuilds real saved Menyoo characters from them (`proof_outfits.png`, `proof_mix.png`).
+**Result:** it can be done. Every mesh, morph, texture, palette and blend formula is readable from the user's own game files.
 
 ## 1. What Menyoo does
 
@@ -90,7 +90,7 @@ The shader also holds formulas for normal, specular and sharpening passes. The t
 - Negative values on slider 19 (neck). Treated as zero, like slider 18, but not checked. 297 of the 544 saved faces have one.
 - Skin colour. The only in-game screenshot so far uses strong sunlight and graphics mods, so absolute colours can't be compared.
 - The order overlays are stacked in, and which formula the engine picks per category. The formulas are exact; the matching was inferred from the textures.
-- The exact rectangle where the eye texture is pasted. Fitted at x 401, y 404.5, 98.5 px square on the 512 px skin (`fit_eye.py`), good to 1-2 px.
+- The exact rectangle where the eye texture is pasted. Fitted at x 401, y 404.5, 98.5 px square on the 512 px skin, good to 1-2 px.
 
 ## Checked against the game
 One saved male face, front view, 1920 x 1080 screenshot. The camera was solved from 17 matching points on the face (average miss 1.3 px on a face 193 px wide).
