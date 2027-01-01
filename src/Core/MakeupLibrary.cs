@@ -115,7 +115,7 @@ public sealed partial class PackLibrary
                 // The mods folder often has whole copies of Rockstar's archives. The same picture is no mod.
                 if (own is { Found: true } && Path.Combine(gameCache, "tex", name + ".dds") is var copy && File.Exists(copy) && CodeWalker.Utils.DDSIO.GetDDSFile(picture).AsSpan().SequenceEqual(File.ReadAllBytes(copy))) { (item.Normal, item.Spec) = (own.Normal, own.Spec); return item; }
                 (item.File, item.Pack, item.Normal, item.Spec) = (from.File, mod ? from.Pack == Base ? Path.GetFileName(from.File.Archive) : from.Pack : null, Pick(file, name, "_n") != null, Pick(file, name, "_s") != null);
-                item.Mask = mod && HairModel.IsPureMask(picture);
+                item.Mask = mod && GarmentModel.IsPureMask(picture);
             }
             catch (Exception e) when (e is not OutOfMemoryException) { }   // a damaged file shows nothing, as if it weren't there
             return item;

@@ -64,6 +64,7 @@ sealed class MainWindow : Form, IDialogs
     public MainWindow(string web, string data, string? game, string? outfits)
     {
         Text = "MP Face Creator"; BackColor = Color.FromArgb(23, 24, 26);
+        using (var icon = typeof(MainWindow).Assembly.GetManifestResourceStream("app.ico")!) Icon = new Icon(icon);
         ClientSize = new Size(1360, 860); MinimumSize = new Size(960, 640); StartPosition = FormStartPosition.CenterScreen;
         backend = new Backend(web, data, this, game, outfits);
         Controls.Add(view); Controls.Add(starting);

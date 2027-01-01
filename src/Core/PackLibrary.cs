@@ -11,19 +11,21 @@ namespace MpFaceCreator;
 public sealed record PackFile(string Archive, long Offset, int Size, uint System, uint Graphics);
 
 /// <summary>
-/// What the packs the game loads add to faces: hair (HairLibrary.cs), makeup, beards and eyebrows (MakeupLibrary.cs), and tattoos (TattooLibrary.cs).
+/// What the packs the game loads add to faces: hair and masks (GarmentLibrary.cs), makeup, beards and eyebrows (MakeupLibrary.cs), and tattoos (TattooLibrary.cs).
 /// All of it depends on the load order, so it is worked out in one pass through the packs and kept until one of them changes.
 /// </summary>
 public sealed partial class PackLibrary
 {
     /// <summary>Raise when the index layout or the rules for numbers and load order change.</summary>
-    const int IndexVersion = 4;
+    const int IndexVersion = 6;
 
     sealed class Index
     {
         public string Stamp { get; set; } = "";
-        public HairSet[] Male { get; set; } = [];
-        public HairSet[] Female { get; set; } = [];
+        public GarmentSet[] Male { get; set; } = [];
+        public GarmentSet[] Female { get; set; } = [];
+        public GarmentSet[] MaleMasks { get; set; } = [];
+        public GarmentSet[] FemaleMasks { get; set; } = [];
         public string[] Unreadable { get; set; } = [];
         /// <summary>The user's choice in Settings, kept when the rest is worked out again.</summary>
         public bool MakeupOn { get; set; } = true;
@@ -50,8 +52,8 @@ public sealed partial class PackLibrary
         lock (gate)
         {
             // For the page each style is just its number of textures, or 0 for a slot without a mesh.
-            object Sets(HairSet[]? sets) => (sets ?? []).Select(s => new { s.Name, s.Pack, s.Stock, s.Start, styles = s.Styles.Select(h => h.Mesh == null ? 0 : Math.Max(1, h.Textures.Length)) });
-            return new { busy, step, fraction, error, ready = index != null, stamp = index == null ? "" : StampId(index.Stamp), unreadable = index?.Unreadable ?? [], male = Sets(index?.Male), female = Sets(index?.Female), makeup = MakeupView(), tattoos = TattooView() };
+            object Sets(GarmentSet[]? sets) => (sets ?? []).Select(s => new { s.Name, s.Pack, s.Stock, s.Start, styles = s.Styles.Select(h => h.Mesh == null ? 0 : Math.Max(1, h.Textures.Length)), standardHead = s.Styles.Select(h => h.StandardHead) });
+            return new { busy, step, fraction, error, ready = index != null, stamp = index == null ? "" : StampId(index.Stamp), unreadable = index?.Unreadable ?? [], male = Sets(index?.Male), female = Sets(index?.Female), masks = new { male = Sets(index?.MaleMasks), female = Sets(index?.FemaleMasks) }, makeup = MakeupView(), tattoos = TattooView() };
         }
     }
 
@@ -96,8 +98,8 @@ public sealed partial class PackLibrary
         public string Name = ""; public int Position, Order; public bool Stock, Bad;
         public string Setup = "", Content = "";
         public readonly Dictionary<string, string> Metas = new(StringComparer.OrdinalIgnoreCase);
-        public readonly Dictionary<string, int[]> Sets = new(StringComparer.OrdinalIgnoreCase);     // set name: textures per hair
-        public readonly Dictionary<string, PackFile> Files = new(StringComparer.OrdinalIgnoreCase); // "set\012" or "set\012\a"
+        public readonly Dictionary<string, int[]> Sets = new(StringComparer.OrdinalIgnoreCase);     // "hair\set": textures per style
+        public readonly Dictionary<string, PackFile> Files = new(StringComparer.OrdinalIgnoreCase); // "hair\set\012" or "hair\set\012\a"
         public readonly Dictionary<string, PackFile> Faces = new(StringComparer.OrdinalIgnoreCase); // textures that aren't clothes, by name
         public readonly Dictionary<string, string> Tattoos = new(StringComparer.OrdinalIgnoreCase);  // tattoo lists by file name
     }
@@ -115,7 +117,7 @@ public sealed partial class PackLibrary
         var names = LoadList(Encoding.UTF8.GetString(listed.File.ExtractFile(listed)));
 
         var overlays = ReadOverlayList(patches, First(@"mods\common.rpf", "common.rpf"));
-        static void Take(Pack pack, RpfFileEntry e) { TakeHair(pack, e); TakeOverlay(pack, e); TakeTattoos(pack, e); }
+        static void Take(Pack pack, RpfFileEntry e) { TakeGarments(pack, e); TakeOverlay(pack, e); TakeTattoos(pack, e); }
 
         // The oldest packs and the first hair of all are in the game's main archives.
         var basic = new Pack { Name = Base, Position = -1, Order = int.MinValue, Stock = true };
@@ -148,7 +150,7 @@ public sealed partial class PackLibrary
         // When packs share a texture's name, the one loaded last is used.
         var textures = new Dictionary<string, (PackFile File, string Pack)>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in ordered) foreach (var (name, f) in p.Faces) textures[name] = (f, p.Name);
-        return new Index { Male = Number(ordered, 'm'), Female = Number(ordered, 'f'), Unreadable = [.. packs.Where(p => p.Bad).Select(p => p.Name)], Makeup = overlays == null ? null : BuildMakeup(overlays, textures, Path.Combine(gameDir, "mods")), Tattoos = BuildTattoos(ordered, textures, TattooNames(gameDir)) };
+        return new Index { Male = Number(ordered, 'm', "hair"), Female = Number(ordered, 'f', "hair"), MaleMasks = Number(ordered, 'm', "berd"), FemaleMasks = Number(ordered, 'f', "berd"), Unreadable = [.. packs.Where(p => p.Bad).Select(p => p.Name)], Makeup = overlays == null ? null : BuildMakeup(overlays, textures, Path.Combine(gameDir, "mods")), Tattoos = BuildTattoos(ordered, textures, TattooNames(gameDir)) };
     }
 
     /// <summary>The packs in dlclist.xml. "platform:" means the pack is inside x64w.rpf.</summary>
@@ -166,7 +168,7 @@ public sealed partial class PackLibrary
     /// <summary>Menyoo's list of tattoos, which has readable names for many of them.</summary>
     static string TattooNames(string gameDir) => Path.Combine(gameDir, "menyooStuff", "PedDecalOverlays.xml");
 
-    /// <summary>Changes when any archive that can hold hair, makeup or tattoos, the load order, Menyoo's tattoo names or the app's cache changes.</summary>
+    /// <summary>Changes when any archive that can hold hair, masks, makeup or tattoos, the load order, Menyoo's tattoo names or the app's cache changes.</summary>
     static string StampOf(string gameDir)
     {
         var folders = new[] { HeadPacks.ModsFolder(gameDir), Path.Combine(gameDir, "update", "x64", "dlcpacks") }.Where(Directory.Exists).SelectMany(Directory.GetDirectories).SelectMany(HeadPacks.Archives);

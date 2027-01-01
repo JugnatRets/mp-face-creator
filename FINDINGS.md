@@ -130,6 +130,17 @@ Checked on every slot of the test game: 756 male and 640 female numbers.
 - **See-through:** `ped_hair_spiked` and `ped_hair_cutout_alpha` are cut out with a soft edge, `ped_alpha` is blended, and `ped` and `ped_default` are solid.
 - **Broken files:** some add-on textures have mip levels of the wrong size or are a few rows short, and some meshes have more than 65,536 points, of which 16-bit indices reach only the first 65,536. One style in the test game has mostly invalid points and can't be shown.
 
+## Masks
+Checked on every mask of the test game: 421 male and 486 female numbers, 712 of them with a real mesh.
+- **Where they are:** clothing component 1, files `berd_NNN_u.ydd` and `berd_diff_NNN_a_uni.ytd`. Numbered like hair. Menyoo reads the second child of `<PedComps>`. Beards, glasses and hats from mods can sit in this slot too.
+- **Empty numbers:** 0, 73 and 120 hold a tiny mesh that shows nothing. Files of 497 bytes (pack `mpsum2_g9ec`) are placeholders for the new consoles.
+- **Standard head:** in Rockstar's shop files (`shop_*.meta`) a mask can carry the tag `SHRINK_HEAD`, sometimes only for some of its textures: 123 mask numbers for each gender. GTA Online then shows head 0 (men) or 21 (women) with all sliders at zero and keeps the skin. That part comes from the public FiveM script [mask-fix](https://github.com/FuTTiiZ/mask-fix), which does the same, and has not been checked in the game. Menyoo doesn't do it.
+- **Does it fit:** `fit.js` sends a short ray out of each of the head's 1,514 points. If the mask's outside is over it, the point is covered. If it is under it instead, the face may be through.
+  - Many masks have a lining behind their holes, so that alone marks every eye. Only areas that start where the skin passes through the mask's outside count.
+  - The standard head shows where the holes are: where it is in front of a surface without passing through, or more than 10 mm in front of one.
+  - Areas that no camera around the head can see are left out. They are under an outer layer.
+- **How good it is:** on the standard head, 421 of Rockstar's 433 masks show nothing or less than 1 mm. With random faces, the red was compared with the pixels where skin newly shows: it covers 83 to 90 % of them, and 1 to 5 % of the red is wrong, mostly at the edges of eye holes. Sparse beards from mods do worse, as skin shows between the hairs anyway. Tried against the game by the app's author in January 2027: it matched.
+
 ## Makeup lists
 - **What a number means:** an overlay's number is its position in `common\data\effects\peds\facial_overlays.meta`, one list for each of the 13 categories. The names in it are texture files. `<Item>` and `<item>` both occur and both count.
 - **Which copy counts:** the one in `update.rpf` (the `mods` copy if there is one). Copies inside add-on packs do nothing unless the pack's `content.xml` registers them. In the test game two packs carry one and neither registers it. The numbers in recently saved faces match the `update.rpf` list and no other.

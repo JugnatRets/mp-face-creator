@@ -5,6 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>MpFaceCreator</AssemblyName>
     <RootNamespace>MpFaceCreator</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
@@ -19,6 +20,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\MpFaceCreator.Core.csproj" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
     <None Include="web\**" CopyToOutputDirectory="PreserveNewest" LinkBase="web" ExcludeFromSingleFile="true" />
     <None Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
   </ItemGroup>

@@ -32,6 +32,9 @@ public sealed class Face
     /// <summary>The hairstyle's number in the game's list. Null when the outfit doesn't set one.</summary>
     public int? Style { get; set; }
     public int StyleTexture { get; set; }
+    /// <summary>The mask the outfit wears, for the preview. Saving never changes it.</summary>
+    public int? Mask { get; set; }
+    public int MaskTexture { get; set; }
     public int Eye { get; set; }
     public float[] Features { get; set; } = new float[20];
     public OverlayValue[] Overlays { get; set; } = [.. Enumerable.Range(0, 13).Select(_ => new OverlayValue())];
@@ -72,7 +75,8 @@ public static partial class MenyooOutfit
         face.IsParent = Int(block, "IsP");
         face.Hair = Int(block, "HairColour"); face.HairStreaks = Int(block, "HairColourStreaks"); face.Eye = Int(block, "EyeColour");
 
-        if (HairNode(text) is { } hair) { face.Style = Clothing(hair, 2); face.StyleTexture = Clothing(hair, 3); }
+        if (ClothesNode(text, 2) is { } hair) { face.Style = Clothing(hair, 2); face.StyleTexture = Clothing(hair, 3); }
+        if (ClothesNode(text, 1) is { } mask) { face.Mask = Clothing(mask, 2); face.MaskTexture = Clothing(mask, 3); }
 
         face.Tattoos = [.. TattooNodes(text).Select(n => n.Tattoo)];
 
@@ -152,14 +156,14 @@ public static partial class MenyooOutfit
         File.Move(temp, path, overwrite: true);
     }
 
-    // Menyoo reads the clothes by their place in the list and ignores the tag names, which changed between versions. Hair is the third.
-    static Match? HairNode(string text)
+    // Menyoo reads the clothes by their place in the list and ignores the tag names, which changed between versions. The mask is the second and hair the third.
+    static Match? ClothesNode(string text, int place)
     {
         const string close = "</PedComps>";
         int limit = MainPedEnd(text), start = text.IndexOf("<PedComps", 0, limit, StringComparison.Ordinal), end = start < 0 ? -1 : text.IndexOf(close, start, limit - start, StringComparison.Ordinal);
         if (end < 0) return null;
         var m = ClothingTag().Match(text, start, end - start);
-        for (int i = 0; i < 2 && m.Success; i++) m = m.NextMatch();
+        for (int i = 0; i < place && m.Success; i++) m = m.NextMatch();
         return m.Success ? m : null;
     }
 
@@ -235,7 +239,7 @@ public static partial class MenyooOutfit
     static string SetHair(string text, Face face)
     {
         if (face.Style is not { } style) return text;
-        if (HairNode(text) is { } node)
+        if (ClothesNode(text, 2) is { } node)
             return Clothing(node, 2) == style && Clothing(node, 3) == face.StyleTexture ? text
                 : string.Concat(text.AsSpan(0, node.Groups[2].Index), $"{style},{face.StyleTexture}", text.AsSpan(node.Groups[3].Index + node.Groups[3].Length));
         int limit = MainPedEnd(text), at = text.IndexOf("<HeadFeatures", 0, limit, StringComparison.Ordinal); if (at < 0) at = text.IndexOf("</PedProperties>", 0, limit, StringComparison.Ordinal);

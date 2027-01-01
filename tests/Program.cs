@@ -47,6 +47,10 @@ face.Style = 7; face.StyleTexture = 3; Check("a new outfit keeps the hairstyle",
 Check("bad hair numbers are refused", Throws(() => MenyooOutfit.Create(new Face { Style = 70000 })) && Throws(() => MenyooOutfit.Create(new Face { Style = 1, StyleTexture = 999 })));
 string Clothes(string t) => t[t.IndexOf("<PedComps>")..t.IndexOf("<HeadFeatures")];
 
+// Masks: the second entry. The app only shows it, so nothing may ever write it.
+Check("the outfit's mask is read", MenyooOutfit.Parse(dressed) is { Mask: 5, MaskTexture: 1 } && MenyooOutfit.Parse(dressed.Replace("<_1>5,1</_1>", "<berd>5,1</berd>")) is { Mask: 5, MaskTexture: 1 });
+var masked = MenyooOutfit.Parse(dressed)!; masked.Mask = 77; masked.MaskTexture = 3; Check("another mask in the preview never reaches the outfit", Clothes(MenyooOutfit.Replace(dressed, masked)) == Clothes(dressed) && !MenyooOutfit.Create(masked).Contains("77,3"));
+
 var dir = Directory.CreateTempSubdirectory("mpface").FullName;
 try
 {
@@ -71,6 +75,7 @@ try
     Check("makeup that isn't there is 404", await Status("GET", "/makeup/00000000/nothing.dds") == 404 && await Status("GET", "/makeup/00000000/..%2f..%2fsettings.json") == 404 && await Status("GET", "/makeup/nothing.dds") == 404);
     Check("a tattoo that isn't there is 404", await Status("GET", "/tattoo/00000000/0123456789abcdef.dds") == 404 && await Status("GET", "/tattoo/00000000/..%2f..%2fsettings.json") == 404);
     Check("hair that isn't there is 404", await Status("GET", "/hair/m/3/0") == 404 && await Status("GET", "/hair/m/..%2f..%2fsettings.json") == 404 && await Status("GET", "/hair/x/1/0") == 404 && await Status("GET", "/hair/f/99999/999?max=99999") == 404);
+    Check("a mask that isn't there is 404", await Status("GET", "/mask/m/3/0") == 404 && await Status("GET", "/mask/m/..%2f..%2fsettings.json") == 404 && await Status("GET", "/mask/x/1/0") == 404 && await Status("GET", "/mask/f/99999/999?max=99999") == 404);
     Check("files outside the head cache are not served", await Status("GET", "/heads/..%2fsettings.json") == 404 && await Status("GET", "/heads/..%5c..%5ca.xml") == 404);
 }
 finally { Directory.Delete(dir, true); }
@@ -177,17 +182,27 @@ if (args.Length > 2)
     {
         var options = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
         System.Text.Json.JsonElement View(PackLibrary l) { while (true) { var v = System.Text.Json.JsonSerializer.SerializeToElement(l.View(), options); if (!v.GetProperty("busy").GetBoolean()) return v; Thread.Sleep(50); } }
-        var library = new PackLibrary(temp, args[2]); Check("no hair before the list is made", library.ReadHair(true, 1, 0, 64) == null); library.Refresh(args[1]); var view = View(library);
+        var library = new PackLibrary(temp, args[2]); Check("no hair before the list is made", library.ReadGarment(false, true, 1, 0, 64) == null); library.Refresh(args[1]); var view = View(library);
         Check("the hair list is made without an error", view.GetProperty("ready").GetBoolean() && view.GetProperty("error").ValueKind == System.Text.Json.JsonValueKind.Null);
         foreach (var sex in new[] { "male", "female" })
         {
             var sets = view.GetProperty(sex).EnumerateArray().ToList(); int next = 0; bool joined = sets.All(s => { bool ok = s.GetProperty("start").GetInt32() == next; next += s.GetProperty("styles").GetArrayLength(); return ok; });
             Console.WriteLine($"{sex} hair: {next} numbers in {sets.Count} sets");
             Check($"{sex} hair numbers follow on without gaps", joined && next > 16 && sets[0].GetProperty("stock").GetBoolean() && sets[0].GetProperty("styles").GetArrayLength() == 16);
-            Check($"{sex} hair past the end isn't there", library.ReadHair(sex == "male", next, 0, 64) == null && library.ReadHair(sex == "male", -1, 0, 64) == null);
-            var block = library.ReadHair(sex == "male", 2, 0, 256)!; int length = BitConverter.ToInt32(block, 0); var header = System.Text.Json.JsonDocument.Parse(block.AsMemory(4, length)).RootElement; int start = (length + 7) / 4 * 4; bool inside = true;
+            Check($"{sex} hair past the end isn't there", library.ReadGarment(false, sex == "male", next, 0, 64) == null && library.ReadGarment(false, sex == "male", -1, 0, 64) == null);
+            var block = library.ReadGarment(false, sex == "male", 2, 0, 256)!; int length = BitConverter.ToInt32(block, 0); var header = System.Text.Json.JsonDocument.Parse(block.AsMemory(4, length)).RootElement; int start = (length + 7) / 4 * 4; bool inside = true;
             foreach (var p in header.GetProperty("parts").EnumerateArray()) { int count = p.GetProperty("vertices").GetInt32(), order = start + p.GetProperty("order").GetInt32(); for (int i = 0; i < p.GetProperty("indices").GetInt32(); i++) inside &= BitConverter.ToUInt16(block, order + i * 2) < count; }
             Check($"{sex} hair 2 is a sound, colourable mesh", inside && header.GetProperty("parts").GetArrayLength() > 0 && header.GetProperty("textures")[0].GetProperty("mask").GetBoolean());
+        }
+        foreach (var sex in new[] { "male", "female" })
+        {
+            var sets = view.GetProperty("masks").GetProperty(sex).EnumerateArray().ToList(); int next = 0, damaged = 0, swapped = 0; var there = new List<int>();
+            bool joined = sets.All(s => { bool ok = s.GetProperty("start").GetInt32() == next; next += s.GetProperty("styles").GetArrayLength(); return ok; });
+            foreach (var s in sets) { int i = s.GetProperty("start").GetInt32(); foreach (var n in s.GetProperty("styles").EnumerateArray()) { if (n.GetInt32() > 0) there.Add(i); i++; } swapped += s.GetProperty("standardHead").EnumerateArray().Count(h => h.GetUInt32() != 0); }
+            Parallel.ForEach(there, new ParallelOptions { MaxDegreeOfParallelism = 3 }, i => { try { if (library.ReadGarment(true, sex == "male", i, 0, 16) is { Length: > 200 }) return; } catch (Exception e) when (e is InvalidDataException or IOException) { } Interlocked.Increment(ref damaged); Console.WriteLine($"  unreadable {sex} mask: {i}"); });
+            Console.WriteLine($"{sex} masks: {there.Count} in {next} numbers, {swapped} with a standard head in GTA Online");
+            Check($"{sex} mask numbers follow on without gaps", joined && next > 200 && sets[0].GetProperty("stock").GetBoolean()); Check($"every {sex} mask in the list can be read", there.Count > 200 && damaged == 0);
+            Check($"blank {sex} masks are empty slots", new[] { 0, 73, 120 }.All(i => !there.Contains(i)) && there.Contains(30) && there.Contains(108)); Check($"{sex} masks that get a standard head are marked", swapped > 100 && library.ReadGarment(true, sex == "male", next, 0, 64) == null);
         }
         var makeup = view.GetProperty("makeup"); var lists = makeup.GetProperty("lists").EnumerateArray().Select(l => l.EnumerateArray().ToList()).ToList(); string Name(System.Text.Json.JsonElement i) => i.GetProperty("name").GetString()!;
         Console.WriteLine($"makeup lists: {string.Join(", ", lists.Select(l => l.Count))}; {lists.SelectMany(l => l).Count(i => Name(i).StartsWith("makeup/"))} read from packs");

@@ -1,17 +1,18 @@
 import { HEADS, Heads, loadMesh, newFace, NONE, onlineIssues, OVERLAYS, PADS, randomise, randomiseSliders, SLIDERS } from './face.js';
-import { Hair } from './hair.js';
+import { STANDARD, stickingOut } from './fit.js';
+import { Garments } from './garments.js';
 import { setupReference } from './reference.js';
 import { release, Renderer } from './renderer.js';
 import { aim, takeOff, Tattoos, wear } from './tattoos.js';
 
 const $ = id => document.getElementById(id);
 const copy = v => JSON.parse(JSON.stringify(v));
-const TABS = ['Parents', 'Features', 'Skin', 'Makeup', 'Hair and eyes', 'Random'];
+const TABS = ['Parents', 'Features', 'Skin', 'Makeup', 'Hair, eyes', 'Random', 'Mask'];
 const GROUPS = { whi: 'White', bla: 'Black', lat: 'Latin', chi: 'Chinese', pak: 'Pakistani', ara: 'Arab' };   // Rockstar's own codes in the file names
 
 let manifest, renderer, mesh, status, palettes = {}, eyeAtlas, thumbs = new Map();
-const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '' };
-const NO_HAIR = { ready: false, busy: false, stamp: '', unreadable: [], male: [], female: [] };
+const state = { face: newFace(), saved: '', original: null, file: null, mode: 'full', tab: 0, slot: ['shape', 0], linked: true, undo: [], redo: [], last: '', masks: { m: null, f: null }, maskPack: null };   // a mask is [number, texture], and only for the preview
+const NO_LIST = { ready: false, busy: false, stamp: '', unreadable: [], male: [], female: [] };
 const ink = { fades: true, pack: null, both: false };   // what the tattoo picker shows. No pack means all of them.
 const random = { parts: ['shape', 'skin'], gender: 'any', group: 'any', ancestor: false, strength: 0.5 };
 
@@ -62,11 +63,11 @@ function step(from, to) {
   state.linked = same(state.face); show(); refreshBar(); drawPanel(); drawThumbs();
 }
 const same = f => f.shape.every((id, i) => id === f.skin[i]);
-const show = () => renderer.show(state.face).catch(e => toast(e.message, true));
+const show = (face = state.face) => { const [as, mask] = masked(face); return renderer.show(as, mask).catch(e => toast(e.message, true)); };
 
 function load(face, file) {
   state.face = face; state.file = file; state.last = state.saved = JSON.stringify(face); state.original = copy(face);
-  state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0]; state.styles = {}; state.hairPack = null;
+  state.undo = []; state.redo = []; state.linked = same(face); state.slot = ['shape', 0]; state.styles = {}; state.hairPack = state.maskPack = null;
   show(); refreshBar(); drawPanel(); drawThumbs();
 }
 
@@ -84,7 +85,7 @@ function refreshBar() {
     hairNote(state.face),
     issues.length ? `GTA Online’s creator can’t make this face: it has ${issues.join(', ')}.` : '',
   ].filter(Boolean).join(' ');
-  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', setGender);
+  segmented('gender', [['f', 'Female'], ['m', 'Male']], state.face.male ? 'm' : 'f', setGender); drawFit();
   if (dirty !== wasDirty) { wasDirty = dirty; api('dirty', { dirty }).catch(() => {}); }
 }
 
@@ -95,7 +96,7 @@ function setGender(v) {
     state.styles[f.male ? 'm' : 'f'] = [f.style, f.styleTexture]; f.male = v === 'm';
     [f.style, f.styleTexture] = state.styles[v] ?? [f.style == null ? null : 0, 0];
   });
-  state.hairPack = null; drawPanel(); drawThumbs();
+  state.hairPack = state.maskPack = null; drawPanel(); drawThumbs();
 }
 
 /** Why the preview shows no hair for this face, if there is a reason. */
@@ -305,7 +306,62 @@ function randomPanel() {
     } }, 'Make a random face'), h('p', { class: 'note' }, 'Undo brings the last one back.'))];
 }
 
-const PANELS = [parentsPanel, featuresPanel, skinPanel, () => [4, 5, 8].map(overlay), hairPanel, randomPanel];
+// ---------- masks ----------
+
+const maskOn = (face = state.face) => state.masks[face.male ? 'm' : 'f'];
+
+/** The face and the mask to draw. Under some masks GTA Online puts a standard head with the face's own skin, and no sliders. */
+function masked(face) {
+  const mask = maskOn(face); if (!mask) return [face, null];
+  const swap = state.mode === 'online' && mesh.masks.swapsHead(...mask, face.male);
+  return [swap ? { ...face, shape: [STANDARD[face.male ? 'male' : 'female'], 0, 0], shapeMix: 0, thirdMix: 0, features: face.features.map(() => 0) } : face, mesh.masks.url(...mask, face.male)];
+}
+
+function wearMask(id, texture = 0) {
+  state.masks[state.face.male ? 'm' : 'f'] = id > 0 ? [id, texture] : null;
+  show(); drawFit(); drawPanel();
+}
+
+const PLURAL = ['cheeks', 'eyes', 'lips', 'ears', 'sides of the head'];
+/** Says on the preview whether the face fits. */
+function drawFit() {
+  const mask = maskOn(), box = $('fit'), found = mask && mesh.masks.find(mask[0], state.face.male); box.hidden = $('hide-mask').hidden = !mask;
+  if (!mask) return;
+  const worst = renderer.fit ? stickingOut(mesh, renderer.shape, renderer.fit) : null, swap = state.mode === 'online' && mesh.masks.swapsHead(...mask, state.face.male);
+  const far = mm => mm < 1 ? 'under 1 mm' : `${Math.round(mm)} mm`, [first, ...rest] = worst ?? [], more = rest.length - 3;
+  $('fit-title').textContent = `Mask ${mask[0]}`; box.classList.toggle('bad', !!first);
+  $('fit-text').textContent = !mesh.masks.view.ready ? 'Reading your mask packs…' : !found ? 'Your game has no mask with this number.' : !found.textures ? 'This number is an empty slot.' : !worst ? 'Loading…'
+    : swap ? 'GTA Online puts a standard head under this mask, so your face can’t stick out.'
+    : !first ? 'The face fits.' : `The ${first.part} ${PLURAL.includes(first.part) ? 'stick' : 'sticks'} out ${far(first.mm)}${rest.length ? `, ${listed([...rest.slice(0, more > 1 ? 3 : 4).map(r => `${r.part} ${far(r.mm)}`), ...more > 1 ? [`${more} other places a little less`] : []])}` : ''}.`;
+}
+
+function maskShot(id, male) {
+  const key = mesh.masks.url(id, 0, male, 512);
+  return lazyShot(key, 'This mask couldn’t be read.', async maker => {
+    try { maker.mask = await maker.loadGarment(key); return await maker.picture(bare(male), 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 }); }
+    finally { maker.mask = null; maker.dropGarment(key); }
+  });
+}
+
+function maskPanel() {
+  const { face } = state, { male } = face, { view } = mesh.masks, online = state.mode === 'online', [id, texture] = maskOn() ?? [0, 0], found = id ? mesh.masks.find(id, male) : null;
+  const head = h('header', {}, h('h3', {}, 'Try on a mask'), h('label', { class: 'check' }, 'Mask ID', h('input', { type: 'number', min: 0, max: 65535, value: id, style: 'width:72px', onchange: e => { state.maskPack = null; wearMask(Math.min(65535, Math.max(0, Math.round(+e.target.value) || 0))); } })));
+  const intro = h('p', { class: 'note' }, 'See whether this face fits. What sticks out turns red, and stays red while you move the sliders. Masks are only for the preview: saving doesn’t change the outfit’s own.');
+  if (!view.ready) return h('section', { class: 'group' }, head, intro, view.error ? h('p', { class: 'error' }, view.error) : h('p', { class: 'note' }, view.busy ? 'Reading your mask packs…' : 'The mask list isn’t ready yet.'));
+  const groups = mesh.masks.groups(male).filter(([pack]) => !online || pack === ''), size = sets => sets.reduce((n, s) => n + s.styles.filter(Boolean).length, 0);
+  const home = found && (found.set.stock ? '' : found.set.pack), shown = state.maskPack ?? home ?? '', sets = groups.find(([pack]) => pack === shown)?.[1] ?? groups[0]?.[1] ?? [];
+  const styles = sets.flatMap(s => s.styles.map((n, i) => n ? s.start + i : -1)).filter(i => i > 0), own = face.mask > 0 && face.mask !== id;
+  const turn = d => wearMask(id, (Math.max(0, texture) + d + found.textures) % found.textures);
+  return h('section', { class: 'group' }, head, intro,
+    (id > 0 || own) && h('div', { class: 'row' }, id > 0 && h('button', { type: 'button', onclick: () => wearMask(0) }, 'Take it off'), own && h('button', { type: 'button', onclick: () => { state.maskPack = null; wearMask(face.mask, Math.max(0, face.maskTexture)); } }, `Try this outfit’s own mask (${face.mask})`)),
+    groups.length > 1 && h('label', { class: 'field' }, h('span', {}, 'Masks from'), h('select', { 'aria-label': 'Masks from', onchange: e => { state.maskPack = e.target.value; scrolls.mask = 0; drawPanel(); } }, groups.map(([pack, list]) => h('option', { value: pack, selected: pack === shown }, `${pack || 'The game'} (${size(list)})`)))),
+    h('div', { class: 'faces hairs masks', tabIndex: -1, role: 'group', 'aria-label': 'Masks' }, styles.map(i => h('button', { type: 'button', class: 'face', title: `Mask ${i}`, 'aria-label': `Mask ${i}`, 'aria-pressed': String(i === id), onclick: () => wearMask(i === id ? 0 : i) }, maskShot(i, male), String(i)))),
+    found?.textures > 1 && h('div', { class: 'field' }, h('span', {}, 'Texture'), h('div', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Previous texture', onclick: () => turn(-1) }, '‹'), h('span', { class: 'middle' }, `${Math.max(0, texture) + 1} of ${found.textures}`), h('button', { type: 'button', 'aria-label': 'Next texture', onclick: () => turn(1) }, '›'))),
+    !online && found?.textures > 0 && mesh.masks.swapsHead(id, texture, male) && h('p', { class: 'note' }, 'GTA Online puts a standard head under this mask, so there nothing sticks out. Menyoo doesn’t do that, so what you see here counts.'),
+    view.unreadable.length > 0 && h('p', { class: 'note warn' }, `Couldn’t open ${listed(view.unreadable)}, so mask numbers after ${view.unreadable.length > 1 ? 'those packs' : 'that pack'} may be off.`));
+}
+
+const PANELS = [parentsPanel, featuresPanel, skinPanel, () => [4, 5, 8].map(overlay), hairPanel, randomPanel, () => [maskPanel()]];
 let drawnTab = -1;
 function drawPanel() {
   const top = drawnTab === state.tab ? $('panel').scrollTop : 0, focused = document.activeElement?.closest('#panel') ? document.activeElement.getAttribute('aria-label') ?? document.activeElement.title : null;
@@ -318,7 +374,7 @@ function drawPanel() {
 function setMode(mode) {
   state.mode = mode;
   segmented('mode', [['online', 'GTA Online'], ['full', 'Full']], mode, setMode);
-  refreshBar(); drawPanel();
+  refreshBar(); show(); drawPanel();
 }
 
 // ---------- files ----------
@@ -386,10 +442,13 @@ function setupStage() {
     if (d) turn(...d); else if (e.key === '+' || e.key === '=') zoom(1.1); else if (e.key === '-') zoom(.9); else return;
     e.preventDefault();
   });
-  const compare = $('compare'), hold = on => { renderer.show(on ? state.original : state.face).catch(e => toast(e.message, true)); };
+  const compare = $('compare'), hold = on => { show(on ? state.original : state.face); };
   compare.addEventListener('pointerdown', () => hold(true)); for (const end of ['pointerup', 'pointerleave', 'blur']) compare.addEventListener(end, () => hold(false));
   compare.addEventListener('keydown', e => { if (e.key === ' ' && !e.repeat) hold(true); }); compare.addEventListener('keyup', () => hold(false));
   $('hide-hair').onclick = e => { renderer.bald = !renderer.bald; e.currentTarget.setAttribute('aria-pressed', String(renderer.bald)); renderer.draw(); };
+  $('hide-mask').onclick = e => { renderer.barefaced = !renderer.barefaced; e.currentTarget.setAttribute('aria-pressed', String(renderer.barefaced)); renderer.draw(); };
+  $('fit-mark').onchange = e => { renderer.unmarked = !e.target.checked; renderer.draw(); };
+  renderer.onFit = drawFit;
   cameraBar('front');
 }
 
@@ -414,7 +473,7 @@ async function drawThumbs() {
 
 // ---------- hairstyle and tattoo pictures ----------
 
-const shots = new Map(), shotQueue = new Set(), scrolls = { hair: 0, ink: 0 }; let shotMaker, shotBusy = false, hairFor;
+const shots = new Map(), shotQueue = new Set(), scrolls = { hair: 0, mask: 0, ink: 0 }; let shotMaker, shotBusy = false, listFor;
 
 /** A picture that is drawn once it comes into view: some packs have 250 styles, and a few of those are huge. `make` draws it. */
 function lazyShot(key, failed, make) {
@@ -427,8 +486,8 @@ const bare = male => { const face = newFace(male); face.overlays.forEach(o => { 
 function hairShot(id, male) {
   const key = mesh.hair.url(id, 0, male, 512);
   return lazyShot(key, 'This style couldn’t be read.', async maker => {
-    try { maker.hair = await maker.loadHair(key); maker.tint = [4, 4]; return await maker.picture(bare(male), 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 }); }
-    finally { maker.hair = null; maker.dropHair(key); }
+    try { maker.hair = await maker.loadGarment(key); maker.tint = [4, 4]; return await maker.picture(bare(male), 96, { yaw: -.5, pitch: .06, zoom: 1.12, lift: 0 }); }
+    finally { maker.hair = null; maker.dropGarment(key); }
   });
 }
 function tattooShot(t) {
@@ -447,14 +506,15 @@ const shotSeen = new IntersectionObserver(entries => {
 function watchGrids() {
   shotSeen.disconnect(); shotQueue.clear();
   $('panel').querySelectorAll('canvas[data-shot]').forEach(c => { if (!shots.has(c.dataset.shot)) shotSeen.observe(c); });
-  const hairs = document.querySelector('.hairs:not(.inks)'), inks = document.querySelector('.inks');
-  for (const [name, grid] of [['hair', hairs], ['ink', inks]]) if (grid) { grid.scrollTop = scrolls[name]; grid.onscroll = () => { scrolls[name] = grid.scrollTop; }; }
+  const inks = document.querySelector('.inks'), hairs = document.querySelector('.hairs:not(.inks)'), mask = hairs?.classList.contains('masks');
+  for (const [name, grid] of [[mask ? 'mask' : 'hair', hairs], ['ink', inks]]) if (grid) { grid.scrollTop = scrolls[name]; grid.onscroll = () => { scrolls[name] = grid.scrollTop; }; }
   if (!hairs) return;
   // Stay where the list was, unless another style, face or pack was picked and the style isn't in view.
-  const chosen = hairs.querySelector('[aria-pressed=true]'), { face } = state, now = [state.file?.path, face.male, face.style ?? 0, state.hairPack].join();
-  if (hairFor === now) return;
-  hairFor = now; const top = chosen ? chosen.offsetTop - hairs.offsetTop : 0;
+  const chosen = hairs.querySelector('[aria-pressed=true]'), { face } = state, now = [mask, state.file?.path, face.male, mask ? maskOn()?.[0] : face.style ?? 0, mask ? state.maskPack : state.hairPack].join();
+  if (listFor === now) return;
+  listFor = now; const top = chosen ? chosen.offsetTop - hairs.offsetTop : 0;
   if (!chosen || top < hairs.scrollTop || top + chosen.offsetHeight > hairs.scrollTop + hairs.clientHeight) hairs.scrollTop = chosen ? top - 90 : 0;
+  scrolls[mask ? 'mask' : 'hair'] = hairs.scrollTop;   // the scroll event comes too late if the panel is drawn again at once
 }
 
 async function drawShots() {
@@ -475,9 +535,9 @@ async function drawShots() {
   } finally { shotBusy = false; }
 }
 
-/** Uses the hair, makeup and tattoo lists from last time at once, and checks in the background whether the packs changed. */
+/** Uses the hair, mask, makeup and tattoo lists from last time at once, and checks in the background whether the packs changed. */
 async function startPacks() {
-  const use = view => { mesh.hair = new Hair(view); mesh.tattoos = new Tattoos(view.tattoos); useMakeup(view.makeup); refreshBar(); drawPanel(); };
+  const use = view => { mesh.hair = new Garments(view, 'hair'); mesh.masks = new Garments({ ...view, ...view.masks }, 'mask'); mesh.tattoos = new Tattoos(view.tattoos); useMakeup(view.makeup); refreshBar(); drawPanel(); };
   use(await api('packs'));
   let view = await api('packs/refresh', {});
   while (view.busy) { await new Promise(r => setTimeout(r, 200)); view = await api('packs'); }
@@ -593,8 +653,8 @@ async function start() {
   $('setup').hidden = true; $('app').hidden = false;
   const read = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not read ${url}.`); return r; };
   const [m, buffer] = await Promise.all([read('/cache/manifest.json').then(r => r.json()), read('/cache/mesh.bin').then(r => r.arrayBuffer())]);
-  manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Hair(NO_HAIR); mesh.tattoos = new Tattoos();
-  renderer = new Renderer($('view'), manifest, mesh); renderer.onHair = text => { if (text) toast(text, true); };
+  manifest = m; mesh = loadMesh(buffer, manifest.mesh); mesh.hair = new Garments(NO_LIST, 'hair'); mesh.masks = new Garments(NO_LIST, 'mask'); mesh.tattoos = new Tattoos();
+  renderer = new Renderer($('view'), manifest, mesh); renderer.onProblem = (kind, text) => { toast(text, true); if (kind === 'mask') wearMask(0); };
   palettes = { hair: await readPalette('hair_tint'), makeup: await readPalette('makeup_tint') }; eyeAtlas = await renderer.image('eyes');
   setupStage(); setupReference(toast); setupSettings();
   $('undo').onclick = () => step('undo', 'redo'); $('redo').onclick = () => step('redo', 'undo'); $('save').onclick = save; $('save-new').onclick = saveNew; $('open').onclick = openList;

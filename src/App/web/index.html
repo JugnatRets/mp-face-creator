@@ -51,11 +51,12 @@
     <div id="reference-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the reference picture" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" title="Drag to resize, double-click for equal halves" hidden></div>
     <section class="stage" aria-label="Preview">
       <canvas id="view" tabindex="0" aria-label="3D face preview. Arrow keys turn it, plus and minus zoom."></canvas>
-      <div class="stage-top"><div class="segmented" id="gender" role="group" aria-label="Character"></div><p id="stage-note"></p><button id="reference-toggle" aria-pressed="false" title="Show a picture next to the face. You can also drop one anywhere in the window.">Reference</button></div>
+      <div class="stage-top"><div class="segmented" id="gender" role="group" aria-label="Character"></div><div class="stage-words"><div id="fit" hidden><p role="status"><strong id="fit-title"></strong> <span id="fit-text"></span></p><label class="check"><input id="fit-mark" type="checkbox" checked>Mark it red</label></div><p id="stage-note"></p></div><button id="reference-toggle" aria-pressed="false" title="Show a picture next to the face. You can also drop one anywhere in the window.">Reference</button></div>
       <div class="stage-bottom">
         <div class="segmented" id="camera" role="group" aria-label="Camera"></div>
         <button id="compare" title="Hold to see the face as it was opened or last saved">Hold to compare</button>
         <button id="hide-hair" aria-pressed="false" title="Only in the preview, to see what is under the hair">Hide hair</button>
+        <button id="hide-mask" aria-pressed="false" title="Show the face without the mask for a moment" hidden>Hide mask</button>
         <span class="hint">Drag to turn, right-drag to move the light, scroll to zoom</span>
       </div>
     </section>

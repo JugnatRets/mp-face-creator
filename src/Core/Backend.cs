@@ -49,7 +49,7 @@ public sealed class Backend
         {
             var uri = new Uri("http://app" + pathAndQuery);
             var path = Uri.UnescapeDataString(uri.AbsolutePath);
-            if (path.StartsWith("/hair/") && method == "GET") return await Task.Run(() => HairFile(path, uri.Query));
+            if ((path.StartsWith("/hair/") || path.StartsWith("/mask/")) && method == "GET") return await Task.Run(() => GarmentFile(path, uri.Query));
             if (path.StartsWith("/makeup/") && method == "GET") return await Task.Run(() => MakeupFile(path));
             if (path.StartsWith("/tattoo/") && method == "GET") return await Task.Run(() => TattooFile(path));
             if (!path.StartsWith("/api/"))
@@ -199,13 +199,13 @@ public sealed class Backend
 
     static bool Inside(string root, string full) => full.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>/hair/m/31/0?max=512 is texture 0 of male hair 31, with textures up to 512 pixels.</summary>
-    Reply HairFile(string path, string query)
+    /// <summary>/hair/m/31/0?max=512 is texture 0 of male hair 31, with textures up to 512 pixels. /mask/f/12/0 is a mask.</summary>
+    Reply GarmentFile(string path, string query)
     {
-        var m = Regex.Match(path, @"^/hair/([mf])/(\d{1,5})/(\d{1,3})$"); var max = Regex.Match(query, @"[?&]max=(\d{2,4})(&|$)");
+        var m = Regex.Match(path, @"^/(hair|mask)/([mf])/(\d{1,5})/(\d{1,3})$"); var max = Regex.Match(query, @"[?&]max=(\d{2,4})(&|$)");
         if (!m.Success) return Error(404, "Not found.");
-        var data = packs.ReadHair(m.Groups[1].Value == "m", int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), max.Success ? int.Parse(max.Groups[1].Value) : 2048);
-        return data == null ? Error(404, "That hair slot is empty.") : new Reply(200, "application/octet-stream", data);
+        var data = packs.ReadGarment(m.Groups[1].Value == "mask", m.Groups[2].Value == "m", int.Parse(m.Groups[3].Value), int.Parse(m.Groups[4].Value), max.Success ? int.Parse(max.Groups[1].Value) : 2048);
+        return data == null ? Error(404, "That slot is empty.") : new Reply(200, "application/octet-stream", data);
     }
 
     /// <summary>/makeup/1a2b3c4d/name.dds is a mod's makeup texture. The part before the name only changes with the packs, so nothing old is reused.</summary>

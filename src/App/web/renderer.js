@@ -1,7 +1,8 @@
 // Draws the face. First it builds the skin the way the game's skinblend shader does, then it lights the head.
 import { buildShape, EYE_RECT, NONE, OVERLAY_DRAW_ORDER, OVERLAYS } from './face.js';
 import { parseDds } from './dds.js';
-import { parseHair } from './hair.js';
+import { MaskShape, measure } from './fit.js';
+import { parseGarment } from './garments.js';
 
 const FULLSCREEN = `#version 300 es
 out vec2 uv; void main(){ uv = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(uv*2.-1., 0., 1.); }`;
@@ -40,12 +41,12 @@ const PASSES = {
 };
 
 const HEAD_VS = `#version 300 es
-layout(location=0) in vec3 position; layout(location=1) in vec3 normal; layout(location=2) in vec2 texcoord;
-uniform mat4 view, projection; out vec3 P, N; out vec2 uv; out float height;
-void main(){ vec4 v = view*vec4(position,1.); P = v.xyz; N = mat3(view)*normal; uv = texcoord; height = position.z; gl_Position = projection*v; }`;
+layout(location=0) in vec3 position; layout(location=1) in vec3 normal; layout(location=2) in vec2 texcoord; layout(location=3) in float beyond;
+uniform mat4 view, projection; out vec3 P, N; out vec2 uv; out float height, over;
+void main(){ over = beyond; vec4 v = view*vec4(position,1.); P = v.xyz; N = mat3(view)*normal; uv = texcoord; height = position.z; gl_Position = projection*v; }`;
 const HEAD_FS = `#version 300 es
-precision highp float; in vec3 P, N; in vec2 uv; in float height; out vec4 o;
-uniform sampler2D skin, bump, spec; uniform vec3 key; uniform vec4 eyeRect;
+precision highp float; in vec3 P, N; in vec2 uv; in float height, over; out vec4 o;
+uniform sampler2D skin, bump, spec; uniform vec3 key; uniform vec4 eyeRect; uniform bool mark;
 vec3 bend(vec3 n, vec3 m){                      // tangent space from screen derivatives
   vec3 dx = dFdx(P), dy = dFdy(P); vec2 ux = dFdx(uv), uy = dFdy(uv);
   vec3 px = cross(dy, n), py = cross(n, dx); vec3 T = px*ux.x + py*uy.x, B = px*ux.y + py*uy.y;
@@ -64,6 +65,7 @@ void main(){
   float gloss = eye ? 90. : mix(10., 44., sp.g), amount = eye ? .1 : .16*sp.r + .012;
   c += vec3(1.,.97,.93)*amount*shine(n,k,v,gloss) + vec3(.7,.8,1.)*amount*.4*shine(n,fill,v,gloss);
   c += vec3(.75,.85,1.)*.16*pow(1.-max(dot(n0,v),0.), 3.)*max(dot(n0,rim)+.25,0.);
+  if (mark) c = mix(c, vec3(1.,.02,.1)*(.35+.65*max(dot(n0,v),0.)), .88*smoothstep(-.15*fwidth(over), .15*fwidth(over)+1e-6, over));   // what sticks out of the mask
   float fade = smoothstep(.503, .56, height);   // the mesh ends at the collar; let it fade instead of cutting off
   o = vec4(pow(clamp(c,0.,1.), vec3(1./2.2))*fade, fade); }`;
 
@@ -99,6 +101,25 @@ void main(){
   float f = smoothstep(fade.x, fade.y, height)*(!soft ? 1. : kind == 1 ? a : smoothstep(.06, .5, a));
   o = vec4(pow(clamp(r,0.,1.), vec3(1./2.2))*f, f); }`;
 
+// Cloth, leather, rubber and plastic: whatever the mask's own textures say.
+const MASK_FS = `#version 300 es
+precision highp float; in vec3 P, N; in vec2 uv; in float height; out vec4 o;
+uniform sampler2D diffuse, bump, spec; uniform vec3 key; uniform vec2 fade, shine; uniform float bumpiness, bias; uniform bool soft; uniform int kind;
+float gleam(vec3 n, vec3 l, vec3 v, float power){ vec3 h = normalize(l+v); return pow(max(dot(n,h),0.), power)*(power+8.)*.0398*max(dot(n,l),0.); }
+void main(){
+  vec4 t = texture(diffuse,uv); float a = t.a*clamp(1.+bias, 0., 1.), solid = kind == 1 ? .98 : .5;   // the same three kinds as hair
+  if (kind == 0 ? soft : soft ? a >= solid || a < (kind == 1 ? .01 : .06) : a < solid) discard;
+  vec3 c = pow(t.rgb, vec3(2.2)), n = normalize(N), v = normalize(-P), dx = dFdx(P), dy = dFdy(P); vec2 ux = dFdx(uv), uy = dFdy(uv);
+  vec3 px = cross(dy, n), py = cross(n, dx), T = px*ux.x + py*uy.x, B = px*ux.y + py*uy.y;
+  float s = inversesqrt(max(max(dot(T,T), dot(B,B)), 1e-20)); vec2 m = (texture(bump,uv).rg*2.-1.)*bumpiness; n = normalize(n + (T*m.x + B*m.y)*s);
+  vec3 k = normalize(key), fill = normalize(vec3(-k.x*1.2, .1, .75)), rim = normalize(vec3(-k.x*.8, .5, -.9));
+  #define LIT(l) clamp((dot(n,l)+.12)/1.12, 0., 1.)
+  vec3 light = vec3(1.,.965,.92)*1.12*LIT(k) + vec3(.62,.74,.9)*.3*LIT(fill) + mix(vec3(.12,.11,.105), vec3(.25,.27,.31), n.y*.5+.5);
+  vec2 sp = texture(spec,uv).rg; float power = clamp(shine.x*sp.g, 6., 120.), amount = .22*min(shine.y,1.)*sp.r*sp.r + .006;
+  vec3 r = c*light + vec3(1.,.97,.93)*amount*gleam(n,k,v,power) + vec3(.7,.8,1.)*amount*.4*gleam(n,fill,v,power) + vec3(.75,.85,1.)*.05*pow(1.-max(dot(n,v),0.), 3.)*max(dot(n,rim)+.3, 0.);
+  float f = smoothstep(fade.x, fade.y, height)*(!soft ? 1. : kind == 1 ? a : smoothstep(.06, .5, a));
+  o = vec4(pow(clamp(r,0.,1.), vec3(1./2.2))*f, f); }`;
+
 export class Renderer {
   constructor(canvas, manifest, mesh, skinSize = 1024) {
     this.size = skinSize;
@@ -111,12 +132,14 @@ export class Renderer {
     this.programs = {};
     for (const [name, fs] of Object.entries(PASSES)) this.programs[name] = this.program(FULLSCREEN, fs);
     this.head = this.program(HEAD_VS, HEAD_FS);
-    this.hairProgram = this.program(HAIR_VS, HAIR_FS); this.hairs = new Map(); this.hair = null;
+    this.garmentPrograms = { hair: this.program(HAIR_VS, HAIR_FS), mask: this.program(HAIR_VS, MASK_FS) };
+    this.garments = new Map(); this.hair = this.mask = null; this.wanted = {}; this.worn = {}; this.sex = {};   // `wanted` may still be loading, `worn` is on screen
     this.textures = new Map(); this.skin = this.target(); this.bump = this.target(); this.spec = this.target();
     this.empty = gl.createVertexArray(); this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     this.buffers = [0, 1].map(i => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.count * 12, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 0, 0); return b; });
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, mesh.uvs, gl.STATIC_DRAW); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+    this.beyond = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.beyond); gl.bufferData(gl.ARRAY_BUFFER, mesh.count * 4, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     this.camera = { yaw: 0, pitch: 0, zoom: 1 }; this.light = { yaw: -0.6, pitch: 0.55 }; this.ready = false; this.turn = 0;
@@ -179,31 +202,32 @@ export class Renderer {
     return { texture, dds };
   }
 
-  /** Loads a hairstyle. The last few stay in memory, so going back to one is instant. */
-  loadHair(url) {
-    if (!this.hairs.has(url)) {
-      this.hairs.set(url, this.readHair(url)); this.hairs.get(url).catch(() => this.hairs.delete(url));
-      for (const old of this.hairs.keys()) { if (this.hairs.size <= 6) break; if (old !== url && old !== this.hairUrl) this.dropHair(old); }
+  /** Loads a hairstyle or a mask. The last few stay in memory, so going back to one is instant. */
+  loadGarment(url) {
+    if (!this.garments.has(url)) {
+      this.garments.set(url, this.readGarment(url)); this.garments.get(url).catch(() => this.garments.delete(url));
+      for (const old of this.garments.keys()) { if (this.garments.size <= 8) break; if (old !== url && !Object.values(this.worn).includes(old)) this.dropGarment(old); }
     }
-    return this.hairs.get(url);
+    return this.garments.get(url);
   }
 
-  async readHair(url) {
+  async readGarment(url) {
     const reply = await fetch(url);
-    if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? 'That hairstyle couldn’t be read.');
-    const { parts, textures } = parseHair(await reply.arrayBuffer()), gl = this.gl, buffers = [];
+    if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error ?? 'That style couldn’t be read.');
+    const read = parseGarment(await reply.arrayBuffer()), { parts, textures } = read, gl = this.gl, buffers = [];
     const loaded = textures.map(t => ({ mask: t.mask, texture: this.upload(t.dds, false, gl.REPEAT).texture }));
     const buffer = (target, data) => { const b = gl.createBuffer(); buffers.push(b); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); };
     const drawn = parts.map(p => {
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao); buffer(gl.ARRAY_BUFFER, p.points);
       [[3, 0], [3, 12], [2, 24]].forEach(([size, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 0, at * p.vertices); });
       buffer(gl.ELEMENT_ARRAY_BUFFER, p.order); gl.bindVertexArray(null);
-      return { vao, count: p.indices, diffuse: loaded[p.diffuse], bump: loaded[p.bump], bias: Math.min(0, p.bias), bumpiness: p.bumpiness, kind: { solid: 0, blend: 1 }[p.kind] ?? 2 };
+      return { vao, count: p.indices, diffuse: loaded[p.diffuse], bump: loaded[p.bump], spec: loaded[p.spec], shine: [p.gloss, p.shine], bias: Math.min(0, p.bias), bumpiness: p.bumpiness, kind: { solid: 0, blend: 1 }[p.kind] ?? 2 };
     }).filter(p => p.diffuse);
-    return { parts: drawn, free: () => { buffers.forEach(b => gl.deleteBuffer(b)); drawn.forEach(p => gl.deleteVertexArray(p.vao)); loaded.forEach(t => gl.deleteTexture(t.texture)); } };
+    let shape;
+    return { parts: drawn, get shape() { return shape ??= new MaskShape(read); }, free: () => { buffers.forEach(b => gl.deleteBuffer(b)); drawn.forEach(p => gl.deleteVertexArray(p.vao)); loaded.forEach(t => gl.deleteTexture(t.texture)); } };
   }
 
-  dropHair(url) { this.hairs.get(url)?.then(h => h.free(), () => {}); this.hairs.delete(url); }
+  dropGarment(url) { this.garments.get(url)?.then(g => g.free(), () => {}); this.garments.delete(url); }
 
   /** Reads a texture back as a canvas, for use in the page. */
   async image(name) {
@@ -230,10 +254,10 @@ export class Renderer {
   }
 
   /** Updates the picture. Shape changes show at once; skin changes wait until their textures are loaded, keeping the old skin until then. */
-  async show(face) {
-    this.setShape(face);
+  async show(face, mask = null) {
+    this.setShape(face); this.wear('mask', mask, face.male);
     const hair = this.mesh.hair.url(face.style ?? 0, face.styleTexture ?? 0, face.male);
-    this.tint = [face.hair, face.hairStreaks]; this.wantHair(hair, face.male);
+    this.tint = [face.hair, face.hairStreaks]; this.wear('hair', hair, face.male);
     const turn = ++this.turn, { skins, bumps } = this.sources(face), tattoos = this.mesh.tattoos.sort(face).head;
     const skinKey = JSON.stringify([skins, bumps, face.skinMix, face.shapeMix, face.thirdMix, face.eye, face.overlays, tattoos.map(t => t.file), tattoos.some(t => t.tint) && this.tint]);
     if (skinKey !== this.skinKey) {
@@ -244,20 +268,34 @@ export class Renderer {
     this.ready = true; this.draw();
   }
 
-  /** Switches to another hairstyle once it is loaded, keeping the old one until then. */
-  async wantHair(url, male) {
-    if (url === this.wanted) return;
-    this.wanted = url;
-    if (!url || male !== this.hairMale) { this.hair = null; this.hairUrl = null; }
-    this.hairMale = male; this.onHair?.('');
+  /** Switches to another hairstyle or mask once it is loaded, keeping the old one until then. `kind` is 'hair' or 'mask'. */
+  async wear(kind, url, male) {
+    if (url === this.wanted[kind]) return;
+    const put = (garment, from) => { this[kind] = garment; this.worn[kind] = from; if (kind === 'mask') this.checkFit(); this.draw(); };
+    this.wanted[kind] = url;
+    if (!url || male !== this.sex[kind]) put(null, null);
+    this.sex[kind] = male;
     if (!url) return;
-    try { const hair = await this.loadHair(url); if (url === this.wanted) { this.hair = hair; this.hairUrl = url; this.draw(); } }
-    catch (e) { if (url === this.wanted) { this.hair = null; this.hairUrl = null; this.wanted = null; this.onHair?.(e.message); this.draw(); } }
+    try { const garment = await this.loadGarment(url); if (url === this.wanted[kind]) put(garment, url); }
+    catch (e) { if (url === this.wanted[kind]) { this.wanted[kind] = null; put(null, null); this.onProblem?.(kind, e.message); } }
+  }
+
+  /** Works out where the face sticks out of the mask, for the red marks and for `onFit`. */
+  checkFit() {
+    const { gl, shape, mask } = this; if (!shape) return;
+    this.fit = null;
+    if (mask) {
+      const out = this.fit = measure(mask.shape, this.mesh, shape, this.sex.mask), marks = new Float32Array(out.length);
+      for (let v = 0; v < out.length; v++) marks[v] = Number.isNaN(out[v]) ? -.004 : Math.min(.004, Math.max(-.004, out[v]));
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.beyond); gl.bufferSubData(gl.ARRAY_BUFFER, 0, marks);
+    }
+    this.onFit?.(this.fit);
   }
 
   setShape(face) {
-    const gl = this.gl, shape = buildShape(this.mesh, face);
+    const gl = this.gl, shape = this.shape = buildShape(this.mesh, face);
     [shape.positions, shape.normals].forEach((data, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); });
+    if (this.mask) this.checkFit();
   }
 
   /** Frees a texture that won't be needed again soon. */
@@ -341,24 +379,28 @@ export class Renderer {
     const view = viewMatrix(camera.yaw, camera.pitch, distance, [0, -0.045, 0.672 + (camera.lift || 0)]);
     gl.uniformMatrix4fv(at.projection, false, projection); gl.uniformMatrix4fv(at.view, false, view);
     const l = this.light; gl.uniform3f(at.key, Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), Math.cos(l.yaw) * Math.cos(l.pitch));
-    gl.uniform4fv(at.eyeRect, EYE_RECT);
+    gl.uniform4fv(at.eyeRect, EYE_RECT); gl.uniform1i(at.mark, !!this.fit && !this.unmarked && !this.barefaced);
     [['skin', this.skin], ['bump', this.bump], ['spec', this.spec]].forEach(([name, target], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, target.front.texture); gl.uniform1i(at[name], i); });
     gl.bindVertexArray(this.vao); gl.drawElements(gl.TRIANGLES, this.mesh.indices.length, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null);
-    if (this.hair && this.palette && !this.bald) this.paintHair(projection, view);
+    this.paintGarments(projection, view);
   }
 
-  paintHair(projection, view) {
-    const gl = this.gl, { id, at } = this.hairProgram, l = this.light, flat = this.flat(), colour = v => Math.min(63, Math.max(0, v ?? 0)), bind = (slot, texture) => { gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, texture); };
-    gl.useProgram(id); gl.uniformMatrix4fv(at.projection, false, projection); gl.uniformMatrix4fv(at.view, false, view);
-    gl.uniform3f(at.key, Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), Math.cos(l.yaw) * Math.cos(l.pitch));
-    gl.uniform2f(at.tint, colour(this.tint?.[0]), colour(this.tint?.[1])); gl.uniform2f(at.fade, .4, .5);
-    gl.uniform1i(at.diffuse, 0); gl.uniform1i(at.bump, 1); gl.uniform1i(at.palette, 2); bind(2, this.palette);
-    gl.enable(gl.CULL_FACE);   // like the game: strands that show from both sides are in the mesh twice
-    for (const soft of [false, true]) {
+  /** Everything solid first, then the see-through edges and glass over it. */
+  paintGarments(projection, view) {
+    const gl = this.gl, l = this.light, flat = this.flat(), colour = v => Math.min(63, Math.max(0, v ?? 0)), bind = (slot, texture) => { gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, texture); };
+    const worn = [!this.bald && this.palette && ['hair', this.hair], !this.barefaced && ['mask', this.mask]].filter(w => w && w[1]);
+    gl.enable(gl.CULL_FACE);   // like the game: what shows from both sides is in the mesh twice
+    for (const soft of [false, true]) for (const [kind, garment] of worn) {
+      const { id, at } = this.garmentPrograms[kind];
+      gl.useProgram(id); gl.uniformMatrix4fv(at.projection, false, projection); gl.uniformMatrix4fv(at.view, false, view);
+      gl.uniform3f(at.key, Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), Math.cos(l.yaw) * Math.cos(l.pitch)); gl.uniform2f(at.fade, .4, .5);
+      gl.uniform1i(at.diffuse, 0); gl.uniform1i(at.bump, 1);
+      if (kind === 'hair') { gl.uniform2f(at.tint, colour(this.tint?.[0]), colour(this.tint?.[1])); gl.uniform1i(at.palette, 2); bind(2, this.palette); } else gl.uniform1i(at.spec, 2);
       gl.uniform1i(at.soft, soft); gl.depthMask(!soft);
       if (soft) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-      for (const p of this.hair.parts) {
-        bind(0, p.diffuse.texture); bind(1, p.bump?.texture ?? flat); gl.uniform1i(at.kind, p.kind); gl.uniform1i(at.mask, p.diffuse.mask); gl.uniform1f(at.bias, p.bias); gl.uniform1f(at.bumpiness, p.bumpiness);
+      for (const p of garment.parts) {
+        bind(0, p.diffuse.texture); bind(1, p.bump?.texture ?? flat); gl.uniform1i(at.kind, p.kind); gl.uniform1f(at.bias, p.bias); gl.uniform1f(at.bumpiness, p.bumpiness);
+        if (kind === 'hair') gl.uniform1i(at.mask, p.diffuse.mask); else { bind(2, p.spec?.texture ?? flat); gl.uniform2fv(at.shine, p.spec ? p.shine : [60, .1]); }
         gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, 0);
       }
     }
